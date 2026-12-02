@@ -1,0 +1,279 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  PauseCircle,
+  Play,
+  RefreshCw,
+} from 'lucide-react';
+import { useState } from 'react';
+import type { BotStatus } from '../types/bot.ts';
+
+interface BotConfigGuideProps {
+  botStatus: BotStatus;
+  onRefreshStatus: () => Promise<void>;
+  onToggleBot: (action: 'start' | 'stop') => Promise<void>;
+}
+
+const SETUP_STEPS = [
+  {
+    number: '01.',
+    title: 'Créer le bot sur Telegram avec @BotFather',
+    description:
+      'Ouvrez @BotFather dans Telegram, exécutez la commande /newbot, choisissez un nom (ex. SoundDrop) puis un identifiant se terminant par "bot".',
+  },
+  {
+    number: '02.',
+    title: 'Configurer le jeton côté serveur (TELEGRAM_BOT_TOKEN)',
+    description:
+      'Ajoutez le jeton fourni par @BotFather dans le panneau Secrets de l’environnement (ou dans le fichier .env côté serveur). Le jeton reste strictement côté serveur et n’est jamais exposé dans le navigateur.',
+  },
+  {
+    number: '03.',
+    title: 'Démarrer l’écoute du bot',
+    description:
+      'Lorsque TELEGRAM_BOT_TOKEN est détecté, le serveur démarre automatiquement le bot en long polling. Aucun webhook public ou certificat SSL externe n’est requis.',
+  },
+  {
+    number: '04.',
+    title: 'Envoyer un lien SoundCloud au bot',
+    description:
+      'Ouvrez votre bot dans Telegram, tapez /start puis collez un lien soundcloud.com ou on.soundcloud.com. Le bot extrait la piste, intègre la pochette et renvoie le fichier MP3.',
+  },
+];
+
+export function BotConfigGuide({
+  botStatus,
+  onRefreshStatus,
+  onToggleBot,
+}: BotConfigGuideProps) {
+  const [isToggling, setIsToggling] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const handleToggle = async () => {
+    setIsToggling(true);
+    try {
+      await onToggleBot(botStatus.running ? 'stop' : 'start');
+    } finally {
+      setIsToggling(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      await onRefreshStatus();
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-[1000px] space-y-8">
+      <section
+        aria-labelledby="bot-server-status-heading"
+        className="rounded-xl border border-[#E6E4DF] bg-white p-6 sm:p-8"
+      >
+        <div className="flex flex-col justify-between gap-4 border-b border-[#E6E4DF] pb-6 sm:flex-row sm:items-center">
+          <div>
+            <h1
+              id="bot-server-status-heading"
+              className="font-display text-2xl font-bold tracking-tight text-[#161615]"
+            >
+              Configuration du bot Telegram
+            </h1>
+            <p className="mt-1 text-sm text-[#63605A]">
+              État en direct du service Telegram connecté à ce serveur.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void handleRefresh()}
+              disabled={isRefreshing}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2 text-xs font-medium text-[#161615] whitespace-nowrap shrink-0 hover:bg-[#FAF9F6] disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Actualiser</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleToggle()}
+              disabled={!botStatus.configured || isToggling}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#D43E00] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 hover:bg-[#B83600] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isToggling ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : botStatus.running ? (
+                <PauseCircle className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {botStatus.running ? 'Mettre le bot en pause' : 'Démarrer le bot'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <dl className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-3">
+          <div>
+            <dt className="text-xs font-medium text-[#63605A]">
+              Secret serveur (TELEGRAM_BOT_TOKEN)
+            </dt>
+            <dd className="mt-1.5">
+              {botStatus.configured ? (
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#15803D]">
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Configuré</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#B45309]">
+                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                  <span>Non configuré</span>
+                </span>
+              )}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-xs font-medium text-[#63605A]">
+              Compte Telegram connecté
+            </dt>
+            <dd className="mt-1.5 font-mono text-sm font-medium text-[#161615]">
+              {botStatus.username ? `@${botStatus.username}` : 'Aucun bot actif'}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-xs font-medium text-[#63605A]">
+              Morceaux envoyés sur Telegram
+            </dt>
+            <dd className="mt-1.5 font-mono text-sm font-semibold tabular-nums text-[#161615]">
+              {botStatus.processedCount}
+            </dd>
+          </div>
+        </dl>
+
+        {!botStatus.configured && (
+          <div className="mt-6 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-4 text-sm text-[#92400E]">
+            Pour activer le bot réel sur Telegram, ajoutez la variable{' '}
+            <span className="font-mono font-semibold">TELEGRAM_BOT_TOKEN</span>{' '}
+            dans les Secrets de votre espace AI Studio puis redémarrez le
+            serveur. En attendant, l’extracteur web et le simulateur Telegram
+            fonctionnent déjà avec de vrais liens SoundCloud.
+          </div>
+        )}
+
+        {botStatus.lastError && (
+          <div
+            role="alert"
+            className="mt-6 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-4 text-sm text-[#991B1B]"
+          >
+            Dernière erreur signalée : {botStatus.lastError}
+          </div>
+        )}
+      </section>
+
+      <section
+        aria-labelledby="setup-guide-heading"
+        className="rounded-xl border border-[#E6E4DF] bg-white p-6 sm:p-8"
+      >
+        <h2
+          id="setup-guide-heading"
+          className="font-display text-lg font-bold text-[#161615]"
+        >
+          Mise en service étape par étape
+        </h2>
+
+        <ol className="mt-6 divide-y divide-[#E6E4DF]">
+          {SETUP_STEPS.map((step) => (
+            <li
+              key={step.number}
+              className="grid grid-cols-1 gap-2 py-5 first:pt-0 last:pb-0 sm:grid-cols-12 sm:gap-6"
+            >
+              <div className="font-mono text-sm font-semibold text-[#D43E00] sm:col-span-1">
+                {step.number}
+              </div>
+              <div className="sm:col-span-11">
+                <h3 className="font-display text-base font-semibold text-[#161615]">
+                  {step.title}
+                </h3>
+                <p className="mt-1 text-sm leading-relaxed text-[#63605A]">
+                  {step.description}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      <section
+        aria-labelledby="supported-links-heading"
+        className="rounded-xl border border-[#E6E4DF] bg-white p-6 sm:p-8"
+      >
+        <h2
+          id="supported-links-heading"
+          className="font-display text-lg font-bold text-[#161615]"
+        >
+          Liens pris en charge et règles automatiques
+        </h2>
+
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-[#E6E4DF] text-xs font-semibold text-[#63605A]">
+                <th className="py-3 pr-4">Type de lien ou situation</th>
+                <th className="py-3 pr-4">Exemple</th>
+                <th className="py-3">Comportement du bot</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#F0EEE9] text-[#161615]">
+              <tr>
+                <td className="py-3 pr-4 font-medium">Morceau standard</td>
+                <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
+                  soundcloud.com/artiste/titre
+                </td>
+                <td className="py-3 text-[#63605A]">
+                  Télécharge le flux audio, tague ID3 + pochette, renvoie le MP3.
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 pr-4 font-medium">Lien partagé mobile</td>
+                <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
+                  on.soundcloud.com/abc123
+                </td>
+                <td className="py-3 text-[#63605A]">
+                  Résout la redirection vers SoundCloud puis extrait le MP3.
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 pr-4 font-medium">Playlist (/sets/)</td>
+                <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
+                  soundcloud.com/artiste/sets/nom
+                </td>
+                <td className="py-3 text-[#63605A]">
+                  Refus explicite demandant le lien d’un morceau individuel.
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 pr-4 font-medium">Fichier &gt; 50 Mo</td>
+                <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
+                  DJ set long (&gt; 35 min)
+                </td>
+                <td className="py-3 text-[#63605A]">
+                  Alerte Telegram sur la limite de 50 Mo (téléchargeable via le web).
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

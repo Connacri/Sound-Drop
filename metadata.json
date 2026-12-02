@@ -1,0 +1,6 @@
+{
+  "name": "SoundDrop Bot",
+  "description": "Bot Telegram et extracteur audio pour télécharger des morceaux SoundCloud en MP3 à partir d'un simple lien.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
