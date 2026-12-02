@@ -19,6 +19,7 @@ import {
 } from './soundcloudHydration.ts';
 
 const execFileAsync = promisify(execFile);
+const FFMPEG_BIN = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -397,7 +398,7 @@ export async function downloadSoundCloudMp3(
               outputPath,
             ];
 
-        await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: 45000 });
+        await execFileAsync(FFMPEG_BIN, ffmpegArgs, { timeout: 45000 });
         const finalBuffer = await fs.readFile(outputPath);
         return {
           track,
@@ -443,7 +444,7 @@ export async function downloadSoundCloudMp3(
         outputPath,
       ];
 
-      await execFileAsync('/usr/bin/ffmpeg', ffmpegArgs, { timeout: 90000 });
+      await execFileAsync(FFMPEG_BIN, ffmpegArgs, { timeout: 90000 });
       const finalBuffer = await fs.readFile(outputPath);
       if (finalBuffer.byteLength > MAX_DOWNLOAD_BYTES) {
         throw new Error(

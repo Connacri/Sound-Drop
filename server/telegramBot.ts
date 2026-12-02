@@ -1,3 +1,4 @@
+import type { Request, Response } from 'express';
 import { Bot, InputFile } from 'grammy';
 import {
   formatBytes,
@@ -7,10 +8,20 @@ import {
 import { addExtractionRecord } from './historyStore.ts';
 import { downloadSoundCloudMp3 } from './soundcloud.ts';
 import { formatTelegramCaption } from './soundcloudHydration.ts';
+import {
+  deriveWebhookSecret,
+  isValidWebhookSecretHeader,
+  resolveWebhookBaseUrl,
+  UpdateDeduplicator,
+} from './webhookUtils.ts';
+
+export type BotTransportMode = 'webhook' | 'polling';
 
 export interface TelegramBotStatus {
   configured: boolean;
   running: boolean;
+  mode: BotTransportMode;
+  webhookUrl: string | null;
   username: string | null;
   firstName: string | null;
   startedAt: string | null;
@@ -19,12 +30,18 @@ export interface TelegramBotStatus {
 }
 
 let botInstance: Bot | null = null;
+let botInitPromise: Promise<Bot> | null = null;
 let botRunning = false;
+let botMode: BotTransportMode = 'polling';
+let botWebhookUrl: string | null = null;
+let botWebhookSecret: string | null = null;
 let botUsername: string | null = null;
 let botFirstName: string | null = null;
 let botStartedAt: string | null = null;
 let botLastError: string | null = null;
 let botProcessedCount = 0;
+
+const updateDeduplicator = new UpdateDeduplicator(300);
 
 function sanitizeErrorForLogs(err: unknown, token?: string): string {
   const raw = err instanceof Error ? err.message : String(err);
@@ -58,15 +75,143 @@ export function getHelpMessage(): string {
 
 export function getBotStatus(): TelegramBotStatus {
   const configured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+  const webhookBase = resolveWebhookBaseUrl(process.env);
   return {
     configured,
     running: botRunning,
+    mode: webhookBase ? 'webhook' : botMode,
+    webhookUrl: webhookBase ? `${webhookBase}/api/telegram/webhook` : botWebhookUrl,
     username: botUsername,
     firstName: botFirstName,
     startedAt: botStartedAt,
     lastError: botLastError,
     processedCount: botProcessedCount,
   };
+}
+
+function registerHandlers(bot: Bot, token: string): void {
+  bot.command('start', async (ctx) => {
+    await ctx.reply(getWelcomeMessage());
+  });
+
+  bot.command('help', async (ctx) => {
+    await ctx.reply(getHelpMessage());
+  });
+
+  bot.on('message:text', async (ctx) => {
+    const text = ctx.message.text.trim();
+    if (text.startsWith('/')) {
+      await ctx.reply(
+        'Commande inconnue. Envoyez un lien soundcloud.com ou tapez /help.'
+      );
+      return;
+    }
+
+    const validation = parseAndValidateSoundCloudUrl(text);
+    if (!validation.valid) {
+      await ctx.reply(validation.error);
+      return;
+    }
+
+    const statusMsg = await ctx.reply(
+      'Extraction du morceau SoundCloud en cours...'
+    );
+
+    try {
+      await ctx.replyWithChatAction('upload_document');
+      const result = await downloadSoundCloudMp3(validation.url);
+
+      if (!result.telegramSizeOk) {
+        addExtractionRecord({
+          source: 'telegram',
+          status: 'error',
+          url: validation.url,
+          title: result.track.title,
+          artist: result.track.artist,
+          durationMs: result.track.durationMs,
+          sizeBytes: result.sizeBytes,
+          artworkUrl: result.track.artworkUrl,
+          errorMessage: `Fichier trop volumineux pour Telegram (${formatBytes(result.sizeBytes)} > 49 Mo).`,
+        });
+        await ctx.api.editMessageText(
+          ctx.chat.id,
+          statusMsg.message_id,
+          `Ce morceau pèse ${formatBytes(result.sizeBytes)}, ce qui dépasse la limite d'envoi de 50 Mo imposée par Telegram.`
+        );
+        return;
+      }
+
+      const caption = formatTelegramCaption(result.track);
+      await ctx.replyWithAudio(new InputFile(result.buffer, result.filename), {
+        title: result.track.title,
+        performer: result.track.artist,
+        duration: Math.max(1, Math.round(result.track.durationMs / 1000)),
+        caption,
+      });
+
+      botProcessedCount += 1;
+      addExtractionRecord({
+        source: 'telegram',
+        status: 'success',
+        url: result.track.permalinkUrl || validation.url,
+        title: result.track.title,
+        artist: result.track.artist,
+        durationMs: result.track.durationMs,
+        sizeBytes: result.sizeBytes,
+        artworkUrl: result.track.artworkUrl,
+        errorMessage: null,
+      });
+
+      await ctx.api.deleteMessage(ctx.chat.id, statusMsg.message_id).catch(() => {});
+    } catch (err) {
+      const message = sanitizeErrorForLogs(err, token);
+      addExtractionRecord({
+        source: 'telegram',
+        status: 'error',
+        url: validation.url,
+        title: 'Échec de téléchargement',
+        artist: 'SoundCloud',
+        durationMs: 0,
+        sizeBytes: null,
+        artworkUrl: null,
+        errorMessage: message,
+      });
+      await ctx.api
+        .editMessageText(
+          ctx.chat.id,
+          statusMsg.message_id,
+          `Impossible de télécharger ce morceau : ${message}`
+        )
+        .catch(async () => {
+          await ctx.reply(`Impossible de télécharger ce morceau : ${message}`);
+        });
+    }
+  });
+
+  bot.catch((err) => {
+    botLastError = sanitizeErrorForLogs(err.error, token);
+  });
+}
+
+async function ensureBotInitialized(token: string): Promise<Bot> {
+  if (botInstance) return botInstance;
+  if (botInitPromise) return botInitPromise;
+
+  botInitPromise = (async () => {
+    const bot = new Bot(token);
+    registerHandlers(bot, token);
+    await bot.init();
+    botUsername = bot.botInfo.username ?? null;
+    botFirstName = bot.botInfo.first_name ?? null;
+    botInstance = bot;
+    return bot;
+  })();
+
+  try {
+    return await botInitPromise;
+  } finally {
+    botInitPromise = null;
+  }
 }
 
 export async function startTelegramBot(): Promise<TelegramBotStatus> {
@@ -82,120 +227,36 @@ export async function startTelegramBot(): Promise<TelegramBotStatus> {
   }
 
   try {
-    const bot = new Bot(token);
+    const bot = await ensureBotInitialized(token);
+    const webhookBase = resolveWebhookBaseUrl(process.env);
 
-    bot.command('start', async (ctx) => {
-      await ctx.reply(getWelcomeMessage());
-    });
-
-    bot.command('help', async (ctx) => {
-      await ctx.reply(getHelpMessage());
-    });
-
-    bot.on('message:text', async (ctx) => {
-      const text = ctx.message.text.trim();
-      if (text.startsWith('/')) {
-        await ctx.reply(
-          'Commande inconnue. Envoyez un lien soundcloud.com ou tapez /help.'
-        );
-        return;
-      }
-
-      const validation = parseAndValidateSoundCloudUrl(text);
-      if (!validation.valid) {
-        await ctx.reply(validation.error);
-        return;
-      }
-
-      const statusMsg = await ctx.reply(
-        'Extraction du morceau SoundCloud en cours...'
+    if (webhookBase) {
+      const endpoint = `${webhookBase}/api/telegram/webhook`;
+      const secret = deriveWebhookSecret(
+        token,
+        process.env.TELEGRAM_WEBHOOK_SECRET
       );
+      await bot.api.setWebhook(endpoint, {
+        secret_token: secret,
+        allowed_updates: ['message'],
+      });
+      botMode = 'webhook';
+      botWebhookUrl = endpoint;
+      botWebhookSecret = secret;
+      botRunning = true;
+      botStartedAt = new Date().toISOString();
+      botLastError = null;
+      return getBotStatus();
+    }
 
-      try {
-        await ctx.replyWithChatAction('upload_document');
-        const result = await downloadSoundCloudMp3(validation.url);
-
-        if (!result.telegramSizeOk) {
-          addExtractionRecord({
-            source: 'telegram',
-            status: 'error',
-            url: validation.url,
-            title: result.track.title,
-            artist: result.track.artist,
-            durationMs: result.track.durationMs,
-            sizeBytes: result.sizeBytes,
-            artworkUrl: result.track.artworkUrl,
-            errorMessage: `Fichier trop volumineux pour Telegram (${formatBytes(result.sizeBytes)} > 49 Mo).`,
-          });
-          await ctx.api.editMessageText(
-            ctx.chat.id,
-            statusMsg.message_id,
-            `Ce morceau pèse ${formatBytes(result.sizeBytes)}, ce qui dépasse la limite d'envoi de 50 Mo imposée par Telegram.`
-          );
-          return;
-        }
-
-        const caption = formatTelegramCaption(result.track);
-        await ctx.replyWithAudio(new InputFile(result.buffer, result.filename), {
-          title: result.track.title,
-          performer: result.track.artist,
-          duration: Math.max(1, Math.round(result.track.durationMs / 1000)),
-          caption,
-        });
-
-        botProcessedCount += 1;
-        addExtractionRecord({
-          source: 'telegram',
-          status: 'success',
-          url: result.track.permalinkUrl || validation.url,
-          title: result.track.title,
-          artist: result.track.artist,
-          durationMs: result.track.durationMs,
-          sizeBytes: result.sizeBytes,
-          artworkUrl: result.track.artworkUrl,
-          errorMessage: null,
-        });
-
-        await ctx.api.deleteMessage(ctx.chat.id, statusMsg.message_id).catch(() => {});
-      } catch (err) {
-        const message = sanitizeErrorForLogs(err, token);
-        addExtractionRecord({
-          source: 'telegram',
-          status: 'error',
-          url: validation.url,
-          title: 'Échec de téléchargement',
-          artist: 'SoundCloud',
-          durationMs: 0,
-          sizeBytes: null,
-          artworkUrl: null,
-          errorMessage: message,
-        });
-        await ctx.api
-          .editMessageText(
-            ctx.chat.id,
-            statusMsg.message_id,
-            `Impossible de télécharger ce morceau : ${message}`
-          )
-          .catch(async () => {
-            await ctx.reply(`Impossible de télécharger ce morceau : ${message}`);
-          });
-      }
-    });
-
-    bot.catch((err) => {
-      botLastError = sanitizeErrorForLogs(err.error, token);
-    });
-
-    const me = await bot.api.getMe();
-    botUsername = me.username ?? null;
-    botFirstName = me.first_name ?? null;
-
-    botInstance = bot;
+    await bot.api.deleteWebhook({ drop_pending_updates: true }).catch(() => {});
+    botMode = 'polling';
+    botWebhookUrl = null;
+    botWebhookSecret = null;
     botRunning = true;
     botStartedAt = new Date().toISOString();
     botLastError = null;
 
-    // Start long-polling in the background without awaiting termination
     void bot
       .start({
         drop_pending_updates: true,
@@ -220,7 +281,11 @@ export async function startTelegramBot(): Promise<TelegramBotStatus> {
 export async function stopTelegramBot(): Promise<TelegramBotStatus> {
   if (botInstance) {
     try {
-      await botInstance.stop();
+      if (botMode === 'webhook') {
+        await botInstance.api.deleteWebhook({ drop_pending_updates: false });
+      } else {
+        await botInstance.stop();
+      }
     } catch {
       // Ignore stop error
     }
@@ -228,6 +293,55 @@ export async function stopTelegramBot(): Promise<TelegramBotStatus> {
   botInstance = null;
   botRunning = false;
   return getBotStatus();
+}
+
+export async function handleTelegramWebhook(
+  req: Request,
+  res: Response
+): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) {
+    res.status(503).json({ error: 'TELEGRAM_BOT_TOKEN non configuré.' });
+    return;
+  }
+
+  const expectedSecret =
+    botWebhookSecret ||
+    deriveWebhookSecret(token, process.env.TELEGRAM_WEBHOOK_SECRET);
+  const receivedSecret = req.header('X-Telegram-Bot-Api-Secret-Token');
+
+  if (!isValidWebhookSecretHeader(receivedSecret, expectedSecret)) {
+    res.status(401).json({ error: 'Secret webhook invalide.' });
+    return;
+  }
+
+  const update = req.body;
+  if (!update || typeof update !== 'object' || typeof update.update_id !== 'number') {
+    res.status(400).json({ error: 'Charge utile Telegram invalide.' });
+    return;
+  }
+
+  if (updateDeduplicator.hasSeenOrMark(update.update_id)) {
+    res.status(200).json({ ok: true, deduplicated: true });
+    return;
+  }
+
+  // Acknowledge Telegram immediately so Render does not trigger retries during ffmpeg work
+  res.status(200).json({ ok: true });
+
+  void (async () => {
+    try {
+      const bot = await ensureBotInitialized(token);
+      if (!botRunning) {
+        botMode = 'webhook';
+        botRunning = true;
+        botStartedAt = botStartedAt || new Date().toISOString();
+      }
+      await bot.handleUpdate(update);
+    } catch (err) {
+      botLastError = sanitizeErrorForLogs(err, token);
+    }
+  })();
 }
 
 export { formatDurationMs };

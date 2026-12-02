@@ -16,6 +16,8 @@ import type {
 const DEFAULT_BOT_STATUS: BotStatus = {
   configured: false,
   running: false,
+  mode: 'polling',
+  webhookUrl: null,
   username: null,
   firstName: null,
   startedAt: null,

@@ -14,6 +14,7 @@ import {
   getBotStatus,
   getHelpMessage,
   getWelcomeMessage,
+  handleTelegramWebhook,
   startTelegramBot,
   stopTelegramBot,
 } from './server/telegramBot.ts';
@@ -235,6 +236,10 @@ async function createApp() {
         replyText: `Impossible de télécharger ce morceau : ${message}`,
       });
     }
+  });
+
+  app.post('/api/telegram/webhook', (req, res) => {
+    void handleTelegramWebhook(req, res);
   });
 
   if (!isProduction) {

@@ -20,25 +20,25 @@ const SETUP_STEPS = [
     number: '01.',
     title: 'Créer le bot sur Telegram avec @BotFather',
     description:
-      'Ouvrez @BotFather dans Telegram, exécutez la commande /newbot, choisissez un nom (ex. SoundDrop) puis un identifiant se terminant par "bot".',
+      'Ouvrez @BotFather dans Telegram, exécutez la commande /newbot, choisissez un nom (ex. SoundDrop) puis un identifiant se terminant par "bot", et copiez le jeton généré.',
   },
   {
     number: '02.',
-    title: 'Configurer le jeton côté serveur (TELEGRAM_BOT_TOKEN)',
+    title: 'Pousser le projet sur GitHub',
     description:
-      'Ajoutez le jeton fourni par @BotFather dans le panneau Secrets de l’environnement (ou dans le fichier .env côté serveur). Le jeton reste strictement côté serveur et n’est jamais exposé dans le navigateur.',
+      'Exportez ou poussez ce dépôt sur GitHub (les fichiers Dockerfile et render.yaml sont déjà inclus, et .gitignore protège vos fichiers .env locaux).',
   },
   {
     number: '03.',
-    title: 'Démarrer l’écoute du bot',
+    title: 'Déployer sur Render en mode Webhook',
     description:
-      'Lorsque TELEGRAM_BOT_TOKEN est détecté, le serveur démarre automatiquement le bot en long polling. Aucun webhook public ou certificat SSL externe n’est requis.',
+      'Sur Render, créez un Blueprint (ou Web Service Docker) relié à votre dépôt GitHub et renseignez TELEGRAM_BOT_TOKEN dans les variables d’environnement. Render injecte automatiquement RENDER_EXTERNAL_URL, ce qui active le webhook /api/telegram/webhook.',
   },
   {
     number: '04.',
     title: 'Envoyer un lien SoundCloud au bot',
     description:
-      'Ouvrez votre bot dans Telegram, tapez /start puis collez un lien soundcloud.com ou on.soundcloud.com. Le bot extrait la piste, intègre la pochette et renvoie le fichier MP3.',
+      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien soundcloud.com ou on.soundcloud.com. Même si l’instance Render gratuite est en veille, le webhook la réveille automatiquement et vous recevez le MP3.',
   },
 ];
 
@@ -121,7 +121,7 @@ export function BotConfigGuide({
           </div>
         </div>
 
-        <dl className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-3">
+        <dl className="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <dt className="text-xs font-medium text-[#63605A]">
               Secret serveur (TELEGRAM_BOT_TOKEN)
@@ -138,6 +138,15 @@ export function BotConfigGuide({
                   <span>Non configuré</span>
                 </span>
               )}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="text-xs font-medium text-[#63605A]">
+              Mode de réception
+            </dt>
+            <dd className="mt-1.5 font-mono text-sm font-medium text-[#161615]">
+              {botStatus.mode === 'webhook' ? 'Webhook (Render)' : 'Long Polling'}
             </dd>
           </div>
 

@@ -3,6 +3,8 @@ export type ActiveTab = 'extractor' | 'simulator' | 'config';
 export interface BotStatus {
   configured: boolean;
   running: boolean;
+  mode: 'webhook' | 'polling';
+  webhookUrl: string | null;
   username: string | null;
   firstName: string | null;
   startedAt: string | null;
