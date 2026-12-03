@@ -19,7 +19,10 @@ import {
   formatVideoTelegramCaption,
   getVideoPlatformLabel,
 } from './videoMeta.ts';
-import { downloadVideoMedia } from './videoService.ts';
+import {
+  downloadVideoMedia,
+  resolveVideoMetadata,
+} from './videoService.ts';
 import {
   buildForceSubscribePrompt,
   FORCE_SUB_VERIFY_CALLBACK,
@@ -76,6 +79,7 @@ interface PendingPlaylistSession {
 }
 
 const pendingPlaylistSessions = new Map<string, PendingPlaylistSession>();
+const pendingVideoSessions = new Map<string, PendingPlaylistSession>();
 const PLAYLIST_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 function createPlaylistSession(url: string, chatId: number): string {
@@ -87,6 +91,18 @@ function createPlaylistSession(url: string, chatId: number): string {
   }
   const token = crypto.randomBytes(6).toString('hex');
   pendingPlaylistSessions.set(token, { url, chatId, createdAt: now });
+  return token;
+}
+
+function createVideoSession(url: string, chatId: number): string {
+  const now = Date.now();
+  for (const [key, session] of pendingVideoSessions.entries()) {
+    if (now - session.createdAt > PLAYLIST_SESSION_TTL_MS) {
+      pendingVideoSessions.delete(key);
+    }
+  }
+  const token = crypto.randomBytes(6).toString('hex');
+  pendingVideoSessions.set(token, { url, chatId, createdAt: now });
   return token;
 }
 
@@ -538,6 +554,135 @@ function registerHandlers(bot: Bot, token: string): void {
     }
   });
 
+  bot.callbackQuery(/^vid_dl:([a-f0-9]+):(mp4|mp3)$/, async (ctx) => {
+    const match = ctx.match;
+    const sessionToken = match[1];
+    const chosenFormat = match[2] as 'mp4' | 'mp3';
+    const session = pendingVideoSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+
+    if (!session || !chatId || session.chatId !== chatId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien vidéo pour choisir MP3 ou MP4.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const audioOnly = chosenFormat === 'mp3';
+    await ctx
+      .answerCallbackQuery({
+        text: audioOnly
+          ? 'Extraction audio en MP3 en cours...'
+          : 'Téléchargement de la vidéo en MP4 en cours...',
+      })
+      .catch(() => {});
+
+    const messageId = ctx.callbackQuery.message?.message_id;
+    if (messageId) {
+      await ctx.api
+        .editMessageText(
+          chatId,
+          messageId,
+          audioOnly
+            ? '🎵 Extraction de la piste audio en MP3 en cours...'
+            : '🎬 Téléchargement de la vidéo en MP4 en cours...'
+        )
+        .catch(() => {});
+    }
+
+    try {
+      await ctx.api.sendChatAction(
+        chatId,
+        audioOnly ? 'upload_document' : 'upload_video'
+      );
+      const vidResult = await downloadVideoMedia(session.url, {
+        audioOnly,
+        telegramTarget: true,
+      });
+
+      const caption = formatVideoTelegramCaption(vidResult.video);
+      if (audioOnly) {
+        await ctx.api.sendAudio(
+          chatId,
+          new InputFile(vidResult.buffer, vidResult.filename),
+          {
+            title: vidResult.video.title,
+            performer: vidResult.video.uploader,
+            duration:
+              vidResult.video.durationMs > 0
+                ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
+                : undefined,
+            caption,
+          }
+        );
+      } else {
+        await ctx.api.sendVideo(
+          chatId,
+          new InputFile(vidResult.buffer, vidResult.filename),
+          {
+            caption,
+            duration:
+              vidResult.video.durationMs > 0
+                ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
+                : undefined,
+            supports_streaming: true,
+          }
+        );
+      }
+
+      botProcessedCount += 1;
+      addExtractionRecord({
+        source: 'telegram',
+        status: 'success',
+        url: vidResult.video.permalinkUrl || session.url,
+        title: `${vidResult.video.title} (${getVideoPlatformLabel(vidResult.video.platform, vidResult.video.platformLabel)} · ${chosenFormat.toUpperCase()})`,
+        artist: vidResult.video.uploader,
+        durationMs: vidResult.video.durationMs,
+        sizeBytes: vidResult.sizeBytes,
+        artworkUrl: vidResult.video.thumbnailUrl,
+        errorMessage: null,
+      });
+
+      if (messageId) {
+        await ctx.api.deleteMessage(chatId, messageId).catch(() => {});
+      }
+    } catch (err) {
+      const message = formatTelegramUploadError(err, token);
+      addExtractionRecord({
+        source: 'telegram',
+        status: 'error',
+        url: session.url,
+        title: `Échec ${chosenFormat.toUpperCase()}`,
+        artist: 'Vidéo',
+        durationMs: 0,
+        sizeBytes: null,
+        artworkUrl: null,
+        errorMessage: message,
+      });
+
+      if (messageId) {
+        await ctx.api
+          .editMessageText(
+            chatId,
+            messageId,
+            `Impossible de télécharger en ${chosenFormat.toUpperCase()} : ${message}`
+          )
+          .catch(async () => {
+            await ctx.reply(
+              `Impossible de télécharger en ${chosenFormat.toUpperCase()} : ${message}`
+            );
+          });
+      } else {
+        await ctx.reply(
+          `Impossible de télécharger en ${chosenFormat.toUpperCase()} : ${message}`
+        );
+      }
+    }
+  });
+
   bot.on('message:text', async (ctx) => {
     const text = ctx.message.text.trim();
     if (text.startsWith('/')) {
@@ -556,8 +701,8 @@ function registerHandlers(bot: Bot, token: string): void {
     const statusMsg = await ctx.reply(
       validation.mediaCategory === 'video'
         ? validation.platform === 'generic'
-          ? 'Extraction de la vidéo web en cours...'
-          : `Extraction de la vidéo ${validation.platform.toUpperCase()} en cours...`
+          ? 'Analyse de la vidéo web en cours...'
+          : `Analyse de la vidéo ${validation.platform.toUpperCase()} en cours...`
         : validation.isPlaylist
           ? 'Analyse de la playlist en cours...'
           : validation.platform === 'spotify'
@@ -573,40 +718,33 @@ function registerHandlers(bot: Bot, token: string): void {
 
       if (canonical.mediaCategory === 'video') {
         if (!(await verifyBeforeDownload())) return;
-        await ctx.replyWithChatAction('upload_video');
-        const vidResult = await downloadVideoMedia(canonical.url, {
-          telegramTarget: true,
-        });
-
-        const caption = formatVideoTelegramCaption(vidResult.video);
-        await ctx.replyWithVideo(
-          new InputFile(vidResult.buffer, vidResult.filename),
-          {
-            caption,
-            duration:
-              vidResult.video.durationMs > 0
-                ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
-                : undefined,
-            supports_streaming: true,
-          }
+        const video = await resolveVideoMetadata(canonical.url);
+        const videoToken = createVideoSession(
+          video.permalinkUrl || canonical.url,
+          ctx.chat.id
         );
 
-        botProcessedCount += 1;
-        addExtractionRecord({
-          source: 'telegram',
-          status: 'success',
-          url: vidResult.video.permalinkUrl || canonical.url,
-          title: `${vidResult.video.title} (${getVideoPlatformLabel(vidResult.video.platform, vidResult.video.platformLabel)})`,
-          artist: vidResult.video.uploader,
-          durationMs: vidResult.video.durationMs,
-          sizeBytes: vidResult.sizeBytes,
-          artworkUrl: vidResult.video.thumbnailUrl,
-          errorMessage: null,
-        });
+        const formatKeyboard = new InlineKeyboard()
+          .text('🎬 MP4 (Vidéo)', `vid_dl:${videoToken}:mp4`)
+          .text('🎵 MP3 (Audio)', `vid_dl:${videoToken}:mp3`);
+
+        const details = [
+          `🎬 ${video.uploader} — ${video.title}`,
+          `Plateforme : ${getVideoPlatformLabel(video.platform, video.platformLabel)}${video.resolutionLabel ? ` · ${video.resolutionLabel}` : ''}`,
+          ...(video.durationMs > 0
+            ? [`Durée : ${formatDurationMs(video.durationMs)}`]
+            : []),
+          '',
+          'Choisissez le format de téléchargement :',
+        ].join('\n');
 
         await ctx.api
-          .deleteMessage(ctx.chat.id, statusMsg.message_id)
-          .catch(() => {});
+          .editMessageText(ctx.chat.id, statusMsg.message_id, details, {
+            reply_markup: formatKeyboard,
+          })
+          .catch(async () => {
+            await ctx.reply(details, { reply_markup: formatKeyboard });
+          });
         return;
       }
 

@@ -223,13 +223,43 @@ export function ExtractionHistory({
                       const hint = describeDetectedMediaUrl(item.url);
                       const isVideo = hint?.kind === 'video';
                       const isPlaylist = hint?.kind === 'playlist';
-                      const rawPath = isVideo
-                        ? `/api/video/download?url=${encodeURIComponent(item.url)}`
-                        : isPlaylist
-                          ? `/api/playlist/download?url=${encodeURIComponent(item.url)}`
-                          : `/api/soundcloud/download?url=${encodeURIComponent(item.url)}`;
+                      if (isVideo) {
+                        const mp4Href = buildApiUrl(
+                          `/api/video/download?url=${encodeURIComponent(item.url)}`,
+                          apiBaseUrl
+                        );
+                        const mp3Href = buildApiUrl(
+                          `/api/video/download?url=${encodeURIComponent(item.url)}&audio=1`,
+                          apiBaseUrl
+                        );
+                        return (
+                          <div className="inline-flex items-center justify-end gap-3">
+                            <a
+                              href={mp4Href}
+                              download
+                              aria-label={`Télécharger ${item.title} en MP4`}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#1D4ED8] whitespace-nowrap hover:underline"
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>MP4</span>
+                            </a>
+                            <a
+                              href={mp3Href}
+                              download
+                              aria-label={`Télécharger ${item.title} en MP3`}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#D43E00] whitespace-nowrap hover:underline"
+                            >
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>MP3</span>
+                            </a>
+                          </div>
+                        );
+                      }
+                      const rawPath = isPlaylist
+                        ? `/api/playlist/download?url=${encodeURIComponent(item.url)}`
+                        : `/api/soundcloud/download?url=${encodeURIComponent(item.url)}`;
                       const href = buildApiUrl(rawPath, apiBaseUrl);
-                      const formatLabel = isVideo ? 'MP4' : isPlaylist ? 'ZIP' : 'MP3';
+                      const formatLabel = isPlaylist ? 'ZIP' : 'MP3';
                       return (
                         <a
                           href={href}

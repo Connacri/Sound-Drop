@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   Download,
+  Film,
   FolderArchive,
   Loader2,
   Music,
@@ -36,6 +37,9 @@ export function TelegramSimulator({
   onResetChat,
 }: TelegramSimulatorProps) {
   const [draft, setDraft] = useState('');
+  const [selectedVideoFormats, setSelectedVideoFormats] = useState<
+    Record<string, 'mp4' | 'mp3'>
+  >({});
   const threadContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -130,7 +134,12 @@ export function TelegramSimulator({
                   </div>
                 )}
 
-                {msg.video ? (
+                {msg.video ? (() => {
+                  const chosenFormat = selectedVideoFormats[msg.id];
+                  const isMp3 = chosenFormat === 'mp3';
+                  const isMp4 = chosenFormat === 'mp4';
+
+                  return (
                   <div className="space-y-3" data-testid="simulator-video-bubble">
                     <div className="flex items-center gap-3">
                       <ArtworkThumb
@@ -158,56 +167,124 @@ export function TelegramSimulator({
                       </div>
                     </div>
 
-                    <video
-                      controls
-                      preload="none"
-                      playsInline
-                      poster={msg.video.thumbnailUrl ?? undefined}
-                      src={buildApiUrl(
-                        `/api/video/download?url=${encodeURIComponent(
-                          msg.video.permalinkUrl
-                        )}&inline=1`,
-                        apiBaseUrl
-                      )}
-                      className="max-h-56 w-full min-w-[220px] rounded-lg bg-[#161615]"
-                      aria-label={`Lire la vidéo ${msg.video.title}`}
-                    />
-
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F0EEE9] pt-2">
-                      <span className="text-xs text-[#63605A]">
-                        {msg.video.formatLabel}
-                      </span>
-                      <div className="flex items-center gap-3">
-                        <a
-                          href={buildApiUrl(
-                            `/api/video/download?url=${encodeURIComponent(
-                              msg.video.permalinkUrl
-                            )}&audio=1`,
-                            apiBaseUrl
-                          )}
-                          download
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#161615] hover:underline"
+                    <div className="space-y-2 border-t border-[#F0EEE9] pt-2">
+                      <p className="text-xs font-medium text-[#161615]">
+                        Choisissez le format de téléchargement :
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedVideoFormats((prev) => ({
+                              ...prev,
+                              [msg.id]: 'mp4',
+                            }))
+                          }
+                          aria-pressed={isMp4}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                            isMp4
+                              ? 'bg-[#0284C7] text-white'
+                              : 'bg-[#EDF1F5] text-[#0284C7] hover:bg-[#E0EBF5]'
+                          }`}
+                        >
+                          <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>🎬 MP4 (Vidéo)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedVideoFormats((prev) => ({
+                              ...prev,
+                              [msg.id]: 'mp3',
+                            }))
+                          }
+                          aria-pressed={isMp3}
+                          className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                            isMp3
+                              ? 'bg-[#D43E00] text-white'
+                              : 'bg-[#EDF1F5] text-[#D43E00] hover:bg-[#FCEEE8]'
+                          }`}
                         >
                           <Music className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>MP3</span>
-                        </a>
-                        <a
-                          href={buildApiUrl(
-                            `/api/video/download?url=${encodeURIComponent(
-                              msg.video.permalinkUrl
-                            )}`,
-                            apiBaseUrl
-                          )}
-                          download
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
-                        >
-                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Télécharger MP4</span>
-                        </a>
+                          <span>🎵 MP3 (Audio)</span>
+                        </button>
                       </div>
                     </div>
+
+                    {isMp4 && (
+                      <>
+                        <video
+                          controls
+                          preload="none"
+                          playsInline
+                          poster={msg.video.thumbnailUrl ?? undefined}
+                          src={buildApiUrl(
+                            `/api/video/download?url=${encodeURIComponent(
+                              msg.video.permalinkUrl
+                            )}&inline=1`,
+                            apiBaseUrl
+                          )}
+                          className="max-h-56 w-full min-w-[220px] rounded-lg bg-[#161615]"
+                          aria-label={`Lire la vidéo ${msg.video.title}`}
+                        />
+                        <div className="flex items-center justify-between gap-2 border-t border-[#F0EEE9] pt-2">
+                          <span className="text-xs text-[#63605A]">
+                            {msg.video.formatLabel}
+                          </span>
+                          <a
+                            href={buildApiUrl(
+                              `/api/video/download?url=${encodeURIComponent(
+                                msg.video.permalinkUrl
+                              )}`,
+                              apiBaseUrl
+                            )}
+                            download
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284C7] hover:underline"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Télécharger MP4</span>
+                          </a>
+                        </div>
+                      </>
+                    )}
+
+                    {isMp3 && (
+                      <>
+                        <audio
+                          controls
+                          preload="none"
+                          src={buildApiUrl(
+                            `/api/video/download?url=${encodeURIComponent(
+                              msg.video.permalinkUrl
+                            )}&audio=1&inline=1`,
+                            apiBaseUrl
+                          )}
+                          className="h-9 w-full min-w-[220px]"
+                          aria-label={`Écouter l’audio MP3 de ${msg.video.title}`}
+                        />
+                        <div className="flex items-center justify-between gap-2 border-t border-[#F0EEE9] pt-2">
+                          <span className="text-xs text-[#63605A]">
+                            MP3 extrait (192 kbps)
+                          </span>
+                          <a
+                            href={buildApiUrl(
+                              `/api/video/download?url=${encodeURIComponent(
+                                msg.video.permalinkUrl
+                              )}&audio=1`,
+                              apiBaseUrl
+                            )}
+                            download
+                            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
+                          >
+                            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Télécharger MP3</span>
+                          </a>
+                        </div>
+                      </>
+                    )}
                   </div>
-                ) : msg.playlist ? (() => {
+                  );
+                })() : msg.playlist ? (() => {
                   const batchOffset = msg.playlistBatch?.offset ?? 0;
                   const batchLimit = msg.playlistBatch?.limit ?? 20;
                   const batchTracks = msg.playlist.tracks.slice(

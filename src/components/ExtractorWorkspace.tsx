@@ -109,11 +109,16 @@ export function ExtractorWorkspace({
   const [activePlaylistAudio, setActivePlaylistAudio] =
     useState<PlaylistTrackItem | null>(null);
   const [playlistBatchIndex, setPlaylistBatchIndex] = useState(0);
+  const [videoFormat, setVideoFormat] = useState<'mp4' | 'mp3'>('mp4');
 
   useEffect(() => {
     setPlaylistBatchIndex(0);
     setActivePlaylistAudio(null);
   }, [resolvedPlaylist?.id, resolvedPlaylist?.permalinkUrl]);
+
+  useEffect(() => {
+    setVideoFormat('mp4');
+  }, [resolvedVideo?.id, resolvedVideo?.permalinkUrl]);
 
   const activeError = localError || errorMessage;
   const detectedHint = describeDetectedMediaUrl(urlInput);
@@ -180,6 +185,13 @@ export function ExtractorWorkspace({
   const videoStreamHref = resolvedVideo
     ? buildApiUrl(
         `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&inline=1`,
+        apiBaseUrl
+      )
+    : undefined;
+
+  const videoAudioStreamHref = resolvedVideo
+    ? buildApiUrl(
+        `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&audio=1&inline=1`,
         apiBaseUrl
       )
     : undefined;
@@ -478,21 +490,74 @@ export function ExtractorWorkspace({
                 </div>
               </div>
 
-              <div>
-                <video
-                  controls
-                  preload="none"
-                  playsInline
-                  poster={resolvedVideo.thumbnailUrl ?? undefined}
-                  src={videoStreamHref}
-                  className="max-h-[340px] w-full rounded-lg bg-[#161615]"
-                  aria-label={`Lire la vidéo ${resolvedVideo.title}`}
-                />
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#63605A]">
+                    Choisissez le format de téléchargement :
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Format de sortie vidéo"
+                    className="inline-flex rounded-lg border border-[#D8D5CE] bg-[#F2F0EC] p-1"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setVideoFormat('mp4')}
+                      aria-pressed={videoFormat === 'mp4'}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        videoFormat === 'mp4'
+                          ? 'bg-white text-[#161615] shadow-xs'
+                          : 'text-[#63605A] hover:text-[#161615]'
+                      }`}
+                    >
+                      <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Vidéo (MP4)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setVideoFormat('mp3')}
+                      aria-pressed={videoFormat === 'mp3'}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        videoFormat === 'mp3'
+                          ? 'bg-white text-[#D43E00] shadow-xs'
+                          : 'text-[#63605A] hover:text-[#161615]'
+                      }`}
+                    >
+                      <Music className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Audio (MP3)</span>
+                    </button>
+                  </div>
+                </div>
+
+                {videoFormat === 'mp4' ? (
+                  <video
+                    controls
+                    preload="none"
+                    playsInline
+                    poster={resolvedVideo.thumbnailUrl ?? undefined}
+                    src={videoStreamHref}
+                    className="max-h-[340px] w-full rounded-lg bg-[#161615]"
+                    aria-label={`Lire la vidéo ${resolvedVideo.title}`}
+                  />
+                ) : (
+                  <div className="rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-3">
+                    <p className="mb-2 text-xs font-medium text-[#161615]">
+                      Aperçu audio MP3 : {resolvedVideo.title}
+                    </p>
+                    <audio
+                      controls
+                      preload="none"
+                      src={videoAudioStreamHref}
+                      className="h-10 w-full"
+                      aria-label={`Écouter l’audio MP3 de ${resolvedVideo.title}`}
+                    />
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
                 <a
-                  href={videoDownloadHref}
+                  href={videoFormat === 'mp4' ? videoDownloadHref : videoAudioHref}
                   download
                   onClick={handleDownloadClick}
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#2E2E2B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#161615]"
@@ -502,17 +567,30 @@ export function ExtractorWorkspace({
                   ) : (
                     <Download className="h-4 w-4" aria-hidden="true" />
                   )}
-                  <span>Télécharger la vidéo (MP4)</span>
+                  <span>
+                    {videoFormat === 'mp4'
+                      ? 'Télécharger en MP4'
+                      : 'Télécharger en MP3'}
+                  </span>
                 </a>
 
                 <a
-                  href={videoAudioHref}
+                  href={videoFormat === 'mp4' ? videoAudioHref : videoDownloadHref}
                   download
                   onClick={handleDownloadClick}
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#F2F0EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
                 >
-                  <Music className="h-4 w-4" aria-hidden="true" />
-                  <span>Audio seul (MP3)</span>
+                  {videoFormat === 'mp4' ? (
+                    <>
+                      <Music className="h-4 w-4" aria-hidden="true" />
+                      <span>Ou télécharger en MP3</span>
+                    </>
+                  ) : (
+                    <>
+                      <Film className="h-4 w-4" aria-hidden="true" />
+                      <span>Ou télécharger en MP4</span>
+                    </>
+                  )}
                 </a>
 
                 <button
@@ -927,8 +1005,19 @@ export function ExtractorWorkspace({
                       resolvedVideo.platformLabel,
                       resolvedVideo.permalinkUrl
                     )}{' '}
-                    · {resolvedVideo.resolutionLabel} · MP4
+                    · {resolvedVideo.resolutionLabel}
                   </p>
+                  <p className="pt-1 font-medium text-[#161615]">
+                    Choisissez le format de téléchargement :
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 pt-1.5">
+                    <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#0284C7]">
+                      🎬 MP4 (Vidéo)
+                    </span>
+                    <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#0284C7]">
+                      🎵 MP3 (Audio)
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
