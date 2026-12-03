@@ -59,9 +59,9 @@ export function StatusStrip({ botStatus, extractionCount }: StatusStripProps) {
       </div>
 
       <div className="px-5 py-4">
-        <p className="text-xs font-medium text-[#63605A]">Limite Telegram</p>
+        <p className="text-xs font-medium text-[#63605A]">Playlists &amp; taille</p>
         <p className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#161615]">
-          50 Mo max
+          Par 20 · Illimité
         </p>
       </div>
     </section>

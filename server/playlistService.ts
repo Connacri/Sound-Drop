@@ -19,9 +19,10 @@ import { extractSpotifyPlaylistEmbedMetadata } from './spotifyMatch.ts';
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
 
-export const MAX_PLAYLIST_ITEMS_FETCH = 100;
-export const MAX_ZIP_PLAYLIST_TRACKS = 25;
-export const MAX_TELEGRAM_PLAYLIST_TRACKS = 20;
+export const MAX_PLAYLIST_ITEMS_FETCH = Number.POSITIVE_INFINITY;
+export const MAX_ZIP_PLAYLIST_TRACKS = Number.POSITIVE_INFINITY;
+export const PLAYLIST_BATCH_SIZE = 20;
+export const MAX_TELEGRAM_PLAYLIST_TRACKS = PLAYLIST_BATCH_SIZE;
 
 export async function resolveCanonicalMediaUrl(
   rawInput: string
@@ -123,7 +124,7 @@ async function resolveSoundCloudPlaylist(
     );
   }
 
-  const boundedEntries = hydrated.entries.slice(0, MAX_PLAYLIST_ITEMS_FETCH);
+  const boundedEntries = hydrated.entries;
   const missingIds = boundedEntries
     .filter((entry) => !entry.hydrated)
     .map((entry) => entry.id);
@@ -180,7 +181,7 @@ async function resolveSoundCloudPlaylist(
     sourcePlatform: 'soundcloud',
     resourceType: 'playlist',
     tracks,
-    truncated: hydrated.entries.length > MAX_PLAYLIST_ITEMS_FETCH,
+    truncated: false,
   };
 }
 
@@ -216,7 +217,7 @@ async function resolveSpotifyPlaylist(
     );
   }
 
-  const bounded = parsed.tracks.slice(0, MAX_PLAYLIST_ITEMS_FETCH);
+  const bounded = parsed.tracks;
   const tracks: PlaylistTrackItem[] = bounded.map((t, idx) => ({
     index: idx + 1,
     id: t.id,
@@ -240,7 +241,7 @@ async function resolveSpotifyPlaylist(
     sourcePlatform: 'spotify',
     resourceType,
     tracks,
-    truncated: parsed.tracks.length > MAX_PLAYLIST_ITEMS_FETCH,
+    truncated: false,
   };
 }
 

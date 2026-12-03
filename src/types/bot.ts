@@ -96,5 +96,9 @@ export interface SimulatorChatItem {
   kind?: 'text' | 'audio' | 'playlist' | 'video' | 'error';
   track?: ResolvedTrack;
   playlist?: ResolvedPlaylist;
+  playlistBatch?: {
+    offset: number;
+    limit: number;
+  };
   video?: ResolvedVideo;
 }

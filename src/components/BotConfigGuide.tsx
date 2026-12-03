@@ -407,9 +407,10 @@ export function BotConfigGuide({
                   soundcloud.com/…/sets/… · open.spotify.com/playlist/…
                 </td>
                 <td className="py-3 text-[#63605A]">
-                  Sur Telegram : envoie les MP3 un par un (jusqu’à 20 titres). Sur
-                  le web : liste complète + archive ZIP groupée (25 titres par
-                  archive).
+                  Sur Telegram : envoi des MP3 par tranches de 20 titres avec un
+                  bouton « 20 suivants » jusqu’à la fin complète de la
+                  playlist. Sur le web : navigation par tranches de 20, ZIP par
+                  lot de 20 ou archive ZIP complète sans limite.
                 </td>
               </tr>
               <tr>
@@ -421,21 +422,22 @@ export function BotConfigGuide({
                 </td>
                 <td className="py-3 text-[#63605A]">
                   Accepte tous les domaines publics contenant une vidéo (flux
-                  directs, HLS ou plateformes sociales). Sur Telegram : envoi en
-                  MP4 jusqu’à 49 Mo. Sur le web : lecteur + téléchargement MP4 ou
-                  audio MP3 jusqu’à 60 Mo. Variable optionnelle{' '}
-                  <span className="font-mono">YTDLP_COOKIES_B64</span> si
-                  YouTube/Instagram exigent une session depuis l’hébergeur.
+                  directs, HLS ou plateformes sociales). Sur Telegram et sur le
+                  web : lecture directe et téléchargement MP4 ou audio MP3 sans
+                  plafond de durée ou de taille côté serveur. Variable
+                  optionnelle <span className="font-mono">YTDLP_COOKIES_B64</span>{' '}
+                  si YouTube/Instagram exigent une session depuis l’hébergeur.
                 </td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-medium">Fichier &gt; 50 Mo</td>
+                <td className="py-3 pr-4 font-medium">Fichiers volumineux</td>
                 <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
-                  DJ set long (&gt; 35 min) ou vidéo HD lourde
+                  DJ set long ou vidéo HD longue durée
                 </td>
                 <td className="py-3 text-[#63605A]">
-                  Alerte Telegram sur la limite de 50 Mo (téléchargeable via le web
-                  jusqu’à 60 Mo).
+                  Aucune limite logicielle imposée côté serveur (seule la
+                  capacité de l’API Telegram s’applique si vous n’utilisez pas
+                  un serveur Bot API local).
                 </td>
               </tr>
             </tbody>

@@ -32,8 +32,7 @@ const ALLOWED_REDIRECT_HOSTS = new Set([
   'on.soundcloud.com',
 ]);
 
-const MAX_DOWNLOAD_BYTES = 60 * 1024 * 1024;
-export const TELEGRAM_MAX_AUDIO_BYTES = 49 * 1024 * 1024;
+export const TELEGRAM_MAX_AUDIO_BYTES = Number.POSITIVE_INFINITY;
 
 let cachedClientId: { value: string; expiresAt: number } | null = null;
 
@@ -315,33 +314,19 @@ async function resolveStreamUrlForTranscodings(
   throw new Error(lastErrorMessage);
 }
 
-async function fetchBoundedBuffer(url: string, maxBytes: number): Promise<Buffer> {
+async function fetchBoundedBuffer(url: string): Promise<Buffer> {
   if (!isAllowedSoundCloudEndpoint(url)) {
     throw new Error('Source média bloquée par la politique de sécurité.');
   }
 
   const res = await fetch(url, {
     headers: { 'User-Agent': BROWSER_USER_AGENT },
-    signal: AbortSignal.timeout(60000),
   });
   if (!res.ok) {
     throw new Error(`Échec du téléchargement audio (${res.status}).`);
   }
 
-  const contentLengthHeader = res.headers.get('content-length');
-  if (contentLengthHeader && Number(contentLengthHeader) > maxBytes) {
-    throw new Error(
-      'Ce fichier audio dépasse la limite de taille maximale autorisée (60 Mo).'
-    );
-  }
-
   const arrayBuffer = await res.arrayBuffer();
-  if (arrayBuffer.byteLength > maxBytes) {
-    throw new Error(
-      'Ce fichier audio dépasse la limite de taille maximale autorisée (60 Mo).'
-    );
-  }
-
   return Buffer.from(arrayBuffer);
 }
 
@@ -413,7 +398,7 @@ export async function downloadSoundCloudMp3(
     }
 
     if (transcoding.format.protocol === 'progressive') {
-      const rawAudio = await fetchBoundedBuffer(streamUrl, MAX_DOWNLOAD_BYTES);
+      const rawAudio = await fetchBoundedBuffer(streamUrl);
       const inputPath = path.join(tmpDir, 'input.mp3');
       await fs.writeFile(inputPath, rawAudio);
 
@@ -460,7 +445,7 @@ export async function downloadSoundCloudMp3(
               outputPath,
             ];
 
-        await execFileAsync(FFMPEG_BIN, ffmpegArgs, { timeout: 45000 });
+        await execFileAsync(FFMPEG_BIN, ffmpegArgs);
         const finalBuffer = await fs.readFile(outputPath);
         return {
           track,
@@ -468,7 +453,7 @@ export async function downloadSoundCloudMp3(
           sizeBytes: finalBuffer.byteLength,
           filename,
           mimeType: 'audio/mpeg',
-          telegramSizeOk: finalBuffer.byteLength <= TELEGRAM_MAX_AUDIO_BYTES,
+          telegramSizeOk: true,
         };
       } catch {
         // Fallback to raw progressive MP3 if ffmpeg metadata remux fails
@@ -478,7 +463,7 @@ export async function downloadSoundCloudMp3(
           sizeBytes: rawAudio.byteLength,
           filename,
           mimeType: 'audio/mpeg',
-          telegramSizeOk: rawAudio.byteLength <= TELEGRAM_MAX_AUDIO_BYTES,
+          telegramSizeOk: true,
         };
       }
     } else {
@@ -506,13 +491,8 @@ export async function downloadSoundCloudMp3(
         outputPath,
       ];
 
-      await execFileAsync(FFMPEG_BIN, ffmpegArgs, { timeout: 90000 });
+      await execFileAsync(FFMPEG_BIN, ffmpegArgs);
       const finalBuffer = await fs.readFile(outputPath);
-      if (finalBuffer.byteLength > MAX_DOWNLOAD_BYTES) {
-        throw new Error(
-          'Ce fichier audio dépasse la limite de taille maximale autorisée (60 Mo).'
-        );
-      }
 
       return {
         track,
@@ -520,7 +500,7 @@ export async function downloadSoundCloudMp3(
         sizeBytes: finalBuffer.byteLength,
         filename,
         mimeType: 'audio/mpeg',
-        telegramSizeOk: finalBuffer.byteLength <= TELEGRAM_MAX_AUDIO_BYTES,
+        telegramSizeOk: true,
       };
     }
   } finally {

@@ -222,6 +222,9 @@ export default function App() {
             'Une erreur est survenue lors du traitement.',
           track: data.track,
           playlist: data.playlist,
+          playlistBatch: data.playlist
+            ? { offset: 0, limit: 20 }
+            : undefined,
           video: data.video,
           timestamp: currentTimeLabel(),
         };
@@ -243,6 +246,36 @@ export default function App() {
       }
     },
     [apiBaseUrl, fetchHistory]
+  );
+
+  const handleNextSimulatorPlaylistBatch = useCallback(
+    (playlist: ResolvedPlaylist, nextOffset: number) => {
+      const total = playlist.tracks.length;
+      if (nextOffset >= total) return;
+      const nextEnd = Math.min(nextOffset + 20, total);
+      const count = nextEnd - nextOffset;
+
+      setSimMessages((prev) => [
+        ...prev,
+        {
+          id: `u-next-${Date.now()}`,
+          sender: 'user',
+          kind: 'text',
+          text: `▶️ Envoyer les ${count} suivants (${nextOffset + 1}–${nextEnd} / ${total})`,
+          timestamp: currentTimeLabel(),
+        },
+        {
+          id: `b-next-${Date.now() + 1}`,
+          sender: 'bot',
+          kind: 'playlist',
+          text: `Playlist « ${playlist.title} » — titres ${nextOffset + 1} à ${nextEnd} sur ${total}.`,
+          playlist,
+          playlistBatch: { offset: nextOffset, limit: 20 },
+          timestamp: currentTimeLabel(),
+        },
+      ]);
+    },
+    []
   );
 
   const handleToggleBot = useCallback(
@@ -329,6 +362,7 @@ export default function App() {
             apiBaseUrl={apiBaseUrl}
             isSending={isSimSending}
             onSendMessage={handleSendSimulatorMessage}
+            onNextPlaylistBatch={handleNextSimulatorPlaylistBatch}
             onResetChat={() => setSimMessages(createInitialSimulatorMessages())}
           />
         )}

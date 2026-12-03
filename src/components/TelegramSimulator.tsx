@@ -22,6 +22,7 @@ interface TelegramSimulatorProps {
   apiBaseUrl: string;
   isSending: boolean;
   onSendMessage: (text: string) => Promise<void>;
+  onNextPlaylistBatch?: (playlist: NonNullable<SimulatorChatItem['playlist']>, nextOffset: number) => void;
   onResetChat: () => void;
 }
 
@@ -31,6 +32,7 @@ export function TelegramSimulator({
   apiBaseUrl,
   isSending,
   onSendMessage,
+  onNextPlaylistBatch,
   onResetChat,
 }: TelegramSimulatorProps) {
   const [draft, setDraft] = useState('');
@@ -75,14 +77,26 @@ export function TelegramSimulator({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onResetChat}
-          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D8D5CE] bg-white px-3.5 py-2 text-xs font-medium text-[#161615] whitespace-nowrap shrink-0 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
-        >
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Réinitialiser</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {botStatus.username && (
+            <a
+              href={`https://t.me/${botStatus.username}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#0284C7] px-3.5 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 hover:bg-[#0369A1]"
+            >
+              <span>🚀 OPEN DOWNLOADER BOT</span>
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={onResetChat}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#D8D5CE] bg-white px-3.5 py-2 text-xs font-medium text-[#161615] whitespace-nowrap shrink-0 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Réinitialiser</span>
+          </button>
+        </div>
       </div>
 
       <div
@@ -193,7 +207,27 @@ export function TelegramSimulator({
                       </div>
                     </div>
                   </div>
-                ) : msg.playlist ? (
+                ) : msg.playlist ? (() => {
+                  const batchOffset = msg.playlistBatch?.offset ?? 0;
+                  const batchLimit = msg.playlistBatch?.limit ?? 20;
+                  const batchTracks = msg.playlist.tracks.slice(
+                    batchOffset,
+                    batchOffset + batchLimit
+                  );
+                  const batchEnd = batchOffset + batchTracks.length;
+                  const remainingCount = Math.max(
+                    0,
+                    msg.playlist.tracks.length - batchEnd
+                  );
+                  const nextCount = Math.min(20, remainingCount);
+                  const nextEnd = batchEnd + nextCount;
+                  const alreadyContinued = messages.some(
+                    (later) =>
+                      later.playlist?.permalinkUrl === msg.playlist?.permalinkUrl &&
+                      (later.playlistBatch?.offset ?? 0) >= batchEnd
+                  );
+
+                  return (
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
                       <ArtworkThumb
@@ -208,15 +242,15 @@ export function TelegramSimulator({
                         <p className="truncate text-xs text-[#63605A]">
                           {msg.playlist.artist} ·{' '}
                           <span className="font-mono tabular-nums">
-                            {msg.playlist.tracks.filter((t) => t.downloadable).length}{' '}
-                            morceaux
+                            {batchOffset + 1}–{batchEnd} /{' '}
+                            {msg.playlist.tracks.length} morceaux
                           </span>
                         </p>
                       </div>
                     </div>
 
-                    <div className="max-h-56 space-y-1.5 overflow-y-auto border-t border-[#F0EEE9] pt-2">
-                      {msg.playlist.tracks.slice(0, 12).map((item) => (
+                    <div className="max-h-64 space-y-1.5 overflow-y-auto border-t border-[#F0EEE9] pt-2">
+                      {batchTracks.map((item) => (
                         <div
                           key={`${item.index}-${item.id}`}
                           className="flex items-center justify-between gap-2 text-xs"
@@ -245,34 +279,50 @@ export function TelegramSimulator({
                           )}
                         </div>
                       ))}
-                      {msg.playlist.tracks.length > 12 && (
-                        <p className="text-[11px] text-[#63605A]">
-                          +{msg.playlist.tracks.length - 12} autres morceaux dans
-                          la playlist
-                        </p>
-                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F0EEE9] pt-2">
                       <span className="text-xs text-[#63605A]">
-                        Archive groupée (25 titres max)
+                        Lot {batchOffset + 1}–{batchEnd}
                       </span>
                       <a
                         href={buildApiUrl(
                           `/api/playlist/download?url=${encodeURIComponent(
                             msg.playlist.permalinkUrl
-                          )}`,
+                          )}&offset=${batchOffset}&limit=${batchLimit}`,
                           apiBaseUrl
                         )}
                         download
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
                       >
                         <FolderArchive className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Télécharger ZIP</span>
+                        <span>Télécharger ZIP ({batchOffset + 1}–{batchEnd})</span>
                       </a>
                     </div>
+
+                    {remainingCount > 0 ? (
+                      <button
+                        type="button"
+                        disabled={alreadyContinued}
+                        onClick={() =>
+                          onNextPlaylistBatch?.(msg.playlist!, batchEnd)
+                        }
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0284C7] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0369A1] disabled:cursor-default disabled:bg-[#E2E8F0] disabled:text-[#64748B]"
+                      >
+                        <span>
+                          {alreadyContinued
+                            ? `Suite envoyée (${batchEnd + 1}–${nextEnd})`
+                            : `▶️ Envoyer les ${nextCount} suivants (${batchEnd + 1}–${nextEnd} / ${msg.playlist.tracks.length})`}
+                        </span>
+                      </button>
+                    ) : (
+                      <p className="text-center text-[11px] font-medium text-[#15803D]">
+                        Toute la playlist a été affichée jusqu’au bout.
+                      </p>
+                    )}
                   </div>
-                ) : msg.track ? (
+                  );
+                })() : msg.track ? (
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
                       <ArtworkThumb

@@ -14,7 +14,6 @@ import {
 import { addExtractionRecord, listExtractionRecords } from './server/historyStore.ts';
 import { isAllowedCorsOrigin } from './server/cors.ts';
 import {
-  MAX_ZIP_PLAYLIST_TRACKS,
   resolvePlaylistAnyPlatform,
 } from './server/playlistService.ts';
 import { formatTelegramCaption } from './server/soundcloudHydration.ts';
@@ -54,7 +53,7 @@ function buildContentDisposition(filename: string, inline: boolean): string {
 async function createApp() {
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.use('/api', (req, res, next) => {
     const origin =
@@ -309,8 +308,8 @@ async function createApp() {
     const rawLimit = Number(req.query.limit);
     const limit =
       Number.isInteger(rawLimit) && rawLimit > 0
-        ? Math.min(rawLimit, MAX_ZIP_PLAYLIST_TRACKS)
-        : MAX_ZIP_PLAYLIST_TRACKS;
+        ? rawLimit
+        : Number.POSITIVE_INFINITY;
 
     const validation = parseAndValidateMediaUrl(rawUrl);
     if (!validation.valid) {
@@ -326,7 +325,9 @@ async function createApp() {
     try {
       const playlist = await resolvePlaylistAnyPlatform(validation.url);
       const downloadable = playlist.tracks.filter((t) => t.downloadable);
-      const batch = downloadable.slice(offset, offset + limit);
+      const batch = Number.isFinite(limit)
+        ? downloadable.slice(offset, offset + limit)
+        : downloadable.slice(offset);
 
       if (batch.length === 0) {
         res.status(422).json({
@@ -342,7 +343,6 @@ async function createApp() {
 
       let archive: ZipArchive | null = null;
       let totalZipBytes = 0;
-      const MAX_ZIP_BYTES = 250 * 1024 * 1024;
       let addedCount = 0;
 
       for (const item of batch) {
@@ -351,13 +351,6 @@ async function createApp() {
         try {
           const result = await downloadTrackMp3AnyPlatform(item.permalinkUrl);
           if (clientClosed) break;
-
-          if (totalZipBytes + result.sizeBytes > MAX_ZIP_BYTES) {
-            skippedNotes.push(
-              `${item.index}. ${item.artist} - ${item.title} : limite ZIP (250 Mo) atteinte`
-            );
-            break;
-          }
 
           if (!archive) {
             const archiveName = sanitizeArchiveName(playlist.title);

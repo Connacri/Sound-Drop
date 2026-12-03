@@ -10,7 +10,7 @@ import {
   Play,
   Send,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { buildApiUrl } from '../lib/apiConfig.ts';
 import {
   describeDetectedMediaUrl,
@@ -56,7 +56,7 @@ const TIKTOK_EXAMPLE_URL =
 const FACEBOOK_EXAMPLE_URL =
   'https://www.facebook.com/watch/?v=10153231379946729';
 
-const ZIP_BATCH_SIZE = 25;
+const PLAYLIST_BATCH_SIZE = 20;
 
 function getPlatformDisplayName(
   platform: SupportedPlatform,
@@ -108,6 +108,12 @@ export function ExtractorWorkspace({
   const [isDownloading, setIsDownloading] = useState(false);
   const [activePlaylistAudio, setActivePlaylistAudio] =
     useState<PlaylistTrackItem | null>(null);
+  const [playlistBatchIndex, setPlaylistBatchIndex] = useState(0);
+
+  useEffect(() => {
+    setPlaylistBatchIndex(0);
+    setActivePlaylistAudio(null);
+  }, [resolvedPlaylist?.id, resolvedPlaylist?.permalinkUrl]);
 
   const activeError = localError || errorMessage;
   const detectedHint = describeDetectedMediaUrl(urlInput);
@@ -200,32 +206,44 @@ export function ExtractorWorkspace({
     ? resolvedPlaylist.tracks.filter((t) => t.downloadable)
     : [];
 
-  const zipBatches: Array<{ offset: number; label: string; href: string }> = [];
-  if (resolvedPlaylist && downloadablePlaylistTracks.length > 0) {
-    for (
-      let offset = 0;
-      offset < downloadablePlaylistTracks.length;
-      offset += ZIP_BATCH_SIZE
-    ) {
-      const end = Math.min(
-        offset + ZIP_BATCH_SIZE,
-        downloadablePlaylistTracks.length
-      );
-      zipBatches.push({
-        offset,
-        label:
-          downloadablePlaylistTracks.length > ZIP_BATCH_SIZE
-            ? `ZIP (${offset + 1}–${end})`
-            : `Télécharger toute la playlist (.zip · ${downloadablePlaylistTracks.length} MP3)`,
-        href: buildApiUrl(
-          `/api/playlist/download?url=${encodeURIComponent(
-            resolvedPlaylist.permalinkUrl
-          )}&offset=${offset}&limit=${ZIP_BATCH_SIZE}`,
-          apiBaseUrl
-        ),
-      });
-    }
-  }
+  const totalPlaylistTracks = resolvedPlaylist?.tracks.length ?? 0;
+  const totalDownloadable = downloadablePlaylistTracks.length;
+  const currentBatchStart = playlistBatchIndex * PLAYLIST_BATCH_SIZE;
+  const currentBatchEnd = Math.min(
+    currentBatchStart + PLAYLIST_BATCH_SIZE,
+    totalDownloadable
+  );
+  const hasNextBatch = currentBatchEnd < totalDownloadable;
+  const nextBatchCount = Math.min(
+    PLAYLIST_BATCH_SIZE,
+    Math.max(0, totalDownloadable - currentBatchEnd)
+  );
+  const nextBatchEnd = currentBatchEnd + nextBatchCount;
+
+  const visibleTracksEnd = resolvedPlaylist
+    ? Math.min((playlistBatchIndex + 1) * PLAYLIST_BATCH_SIZE, totalPlaylistTracks)
+    : 0;
+  const visiblePlaylistTracks = resolvedPlaylist
+    ? resolvedPlaylist.tracks.slice(currentBatchStart, visibleTracksEnd)
+    : [];
+
+  const currentBatchZipHref = resolvedPlaylist
+    ? buildApiUrl(
+        `/api/playlist/download?url=${encodeURIComponent(
+          resolvedPlaylist.permalinkUrl
+        )}&offset=${currentBatchStart}&limit=${PLAYLIST_BATCH_SIZE}`,
+        apiBaseUrl
+      )
+    : '#';
+
+  const fullPlaylistZipHref = resolvedPlaylist
+    ? buildApiUrl(
+        `/api/playlist/download?url=${encodeURIComponent(
+          resolvedPlaylist.permalinkUrl
+        )}`,
+        apiBaseUrl
+      )
+    : '#';
 
   return (
     <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
@@ -557,10 +575,9 @@ export function ExtractorWorkspace({
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                {zipBatches.map((batch) => (
+                {totalDownloadable > 0 && (
                   <a
-                    key={batch.offset}
-                    href={batch.href}
+                    href={currentBatchZipHref}
                     download
                     onClick={handleDownloadClick}
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#2E2E2B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#161615]"
@@ -573,9 +590,50 @@ export function ExtractorWorkspace({
                     ) : (
                       <FolderArchive className="h-4 w-4" aria-hidden="true" />
                     )}
-                    <span>{batch.label}</span>
+                    <span>
+                      {totalDownloadable > PLAYLIST_BATCH_SIZE
+                        ? `Télécharger ce lot (${currentBatchStart + 1}–${currentBatchEnd} / ${totalDownloadable})`
+                        : `Télécharger la playlist (.zip · ${totalDownloadable} MP3)`}
+                    </span>
                   </a>
-                ))}
+                )}
+
+                {hasNextBatch && (
+                  <button
+                    type="button"
+                    onClick={() => setPlaylistBatchIndex((prev) => prev + 1)}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#D43E00] px-4 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#B83600] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                  >
+                    <span>
+                      20 suivants ({currentBatchEnd + 1}–{nextBatchEnd} /{' '}
+                      {totalDownloadable})
+                    </span>
+                  </button>
+                )}
+
+                {playlistBatchIndex > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPlaylistBatchIndex((prev) => Math.max(0, prev - 1))
+                    }
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#F2F0EC]"
+                  >
+                    <span>20 précédents</span>
+                  </button>
+                )}
+
+                {totalDownloadable > PLAYLIST_BATCH_SIZE && (
+                  <a
+                    href={fullPlaylistZipHref}
+                    download
+                    onClick={handleDownloadClick}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                  >
+                    <FolderArchive className="h-4 w-4" aria-hidden="true" />
+                    <span>Tout en ZIP ({totalDownloadable} MP3)</span>
+                  </a>
+                )}
 
                 <button
                   type="button"
@@ -610,14 +668,14 @@ export function ExtractorWorkspace({
                 </div>
               )}
 
-              <div className="max-h-[320px] divide-y divide-[#F0EEE9] overflow-y-auto rounded-lg border border-[#E6E4DF]">
-                {resolvedPlaylist.tracks.map((item) => (
+              <div className="max-h-[360px] divide-y divide-[#F0EEE9] overflow-y-auto rounded-lg border border-[#E6E4DF]">
+                {visiblePlaylistTracks.map((item) => (
                   <div
                     key={`${item.index}-${item.id}`}
                     className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm hover:bg-[#FAF9F6]"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <span className="w-6 shrink-0 font-mono text-xs tabular-nums text-[#8A867E]">
+                      <span className="w-7 shrink-0 font-mono text-xs tabular-nums text-[#8A867E]">
                         {String(item.index).padStart(2, '0')}
                       </span>
                       <div className="min-w-0 flex-1">
@@ -894,34 +952,38 @@ export function ExtractorWorkspace({
                   Envoi automatique des MP3 dans le chat :
                 </p>
 
-                <div className="mt-2.5 space-y-2 border-t border-[#F0EEE9] pt-2.5">
-                  {downloadablePlaylistTracks.slice(0, 3).map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-2.5 text-[11px]"
-                    >
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0284C7] text-white">
-                        <Play className="ml-0.5 h-3 w-3" aria-hidden="true" />
+                  <div className="mt-2.5 space-y-2 border-t border-[#F0EEE9] pt-2.5">
+                    {downloadablePlaylistTracks
+                      .slice(currentBatchStart, currentBatchStart + 3)
+                      .map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center gap-2.5 text-[11px]"
+                        >
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0284C7] text-white">
+                            <Play className="ml-0.5 h-3 w-3" aria-hidden="true" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate font-medium text-[#161615]">
+                              {item.index}. {item.title}
+                            </p>
+                            <p className="truncate text-[#63605A]">
+                              {item.artist} · MP3
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    {hasNextBatch && (
+                      <div className="pt-1">
+                        <span className="inline-flex w-full items-center justify-center rounded-lg bg-[#0284C7]/10 px-3 py-1.5 text-center text-[11px] font-semibold text-[#0284C7]">
+                          ▶️ Envoyer les {nextBatchCount} suivants (
+                          {currentBatchEnd + 1}–{nextBatchEnd} / {totalDownloadable})
+                        </span>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-medium text-[#161615]">
-                          {item.title}
-                        </p>
-                        <p className="truncate text-[#63605A]">
-                          {item.artist} · MP3
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                  {downloadablePlaylistTracks.length > 3 && (
-                    <p className="text-[11px] text-[#63605A]">
-                      +{downloadablePlaylistTracks.length - 3} autres morceaux
-                      envoyés à la suite…
-                    </p>
-                  )}
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
           ) : (
             <div className="mt-4 space-y-3 rounded-lg bg-[#EDF1F5] p-4">
               <div className="ml-auto max-w-[88%] rounded-xl rounded-br-sm bg-[#DDF4C8] px-3.5 py-2.5 text-xs text-[#161615]">

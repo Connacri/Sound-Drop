@@ -181,7 +181,7 @@ export function mapYtDlpErrorToFrench(
     lower.includes('larger than max-filesize') ||
     lower.includes('file is larger than max')
   ) {
-    return 'Cette vidéo dépasse la limite de 60 Mo autorisée pour le traitement serveur.';
+    return 'Le serveur distant a refusé le téléchargement de ce fichier en raison de sa taille.';
   }
 
   if (

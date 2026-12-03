@@ -18,9 +18,9 @@ import { mapYtDlpErrorToFrench, parseYtDlpVideoJson } from './videoMeta.ts';
 const execFileAsync = promisify(execFile);
 const EXPLICIT_FFMPEG_BIN = process.env.FFMPEG_PATH?.trim() || null;
 
-const MAX_VIDEO_BYTES = 60 * 1024 * 1024;
 const VIDEO_CACHE_TTL_MS = 90_000;
 const MAX_VIDEO_CACHE_ENTRIES = 4;
+const MAX_CACHEABLE_VIDEO_BYTES = 50 * 1024 * 1024;
 const YTDLP_DOWNLOAD_URL =
   'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
 const RUNTIME_YTDLP_PATH = path.join(os.tmpdir(), 'sounddrop-bin', 'yt-dlp');
@@ -285,16 +285,12 @@ export async function downloadVideoMedia(
 
       const formatSelector = audioOnly
         ? 'bestaudio/best'
-        : telegramTarget
-          ? 'bv*[filesize<45M][ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[filesize<45M][ext=mp4][vcodec^=h264][format_id!=download]/b[filesize<45M][ext=mp4][vcodec^=avc]/b[filesize<45M][ext=mp4][vcodec^=h264]/bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b'
-          : 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+        : 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
 
       const args = [
         '--no-warnings',
         '--no-playlist',
         '--no-exec',
-        '--max-filesize',
-        '60M',
         '--js-runtimes',
         `node:${process.execPath}`,
         ...(EXPLICIT_FFMPEG_BIN ? ['--ffmpeg-location', EXPLICIT_FFMPEG_BIN] : []),
@@ -315,8 +311,7 @@ export async function downloadVideoMedia(
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           const execRes = await execFileAsync(ytDlpBin, args, {
-            timeout: 120000,
-            maxBuffer: 15 * 1024 * 1024,
+            maxBuffer: 50 * 1024 * 1024,
           });
           stdout = execRes.stdout;
           break;
@@ -349,13 +344,6 @@ export async function downloadVideoMedia(
       }
 
       const fullPath = path.join(tmpDir, mediaFile);
-      const stat = await fs.stat(fullPath);
-      if (stat.size > MAX_VIDEO_BYTES) {
-        throw new Error(
-          'Cette vidéo dépasse la limite de taille maximale autorisée (60 Mo).'
-        );
-      }
-
       const buffer = await fs.readFile(fullPath);
       const jsonLine = stdout
         .trim()
@@ -395,17 +383,19 @@ export async function downloadVideoMedia(
           : resolvedExt === 'webm'
             ? 'video/webm'
             : 'video/mp4',
-        telegramSizeOk: buffer.byteLength <= TELEGRAM_MAX_AUDIO_BYTES,
+        telegramSizeOk: true,
       };
 
-      downloadCache.set(cacheKey, {
-        expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
-        result,
-      });
-      while (downloadCache.size > MAX_VIDEO_CACHE_ENTRIES) {
-        const oldestKey = downloadCache.keys().next().value;
-        if (!oldestKey) break;
-        downloadCache.delete(oldestKey);
+      if (result.sizeBytes <= MAX_CACHEABLE_VIDEO_BYTES) {
+        downloadCache.set(cacheKey, {
+          expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
+          result,
+        });
+        while (downloadCache.size > MAX_VIDEO_CACHE_ENTRIES) {
+          const oldestKey = downloadCache.keys().next().value;
+          if (!oldestKey) break;
+          downloadCache.delete(oldestKey);
+        }
       }
 
       return result;

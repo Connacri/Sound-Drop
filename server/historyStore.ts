@@ -15,7 +15,6 @@ export interface ExtractionRecord {
   errorMessage: string | null;
 }
 
-const MAX_RECORDS = 50;
 const records: ExtractionRecord[] = [];
 
 export function addExtractionRecord(
@@ -27,9 +26,6 @@ export function addExtractionRecord(
     createdAt: new Date().toISOString(),
   };
   records.unshift(created);
-  if (records.length > MAX_RECORDS) {
-    records.length = MAX_RECORDS;
-  }
   return created;
 }
 

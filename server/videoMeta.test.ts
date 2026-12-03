@@ -76,7 +76,7 @@ test('mapYtDlpErrorToFrench translates YouTube bot-check and Instagram login err
     'File is larger than max-filesize (62914560 bytes)',
     'facebook'
   );
-  assert.match(sizeErr, /60 Mo/);
+  assert.match(sizeErr, /taille/);
 });
 
 test('formatVideoTelegramCaption builds concise French video caption', () => {
