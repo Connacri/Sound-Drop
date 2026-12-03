@@ -1,0 +1,371 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  isVideoPlatform,
+  parseAndValidateMediaUrl,
+  sanitizeDownloadFilename,
+  type VideoPlatform,
+} from '../src/lib/soundcloudUrl.ts';
+import type { ResolvedVideo } from '../src/types/bot.ts';
+import { TELEGRAM_MAX_AUDIO_BYTES } from './soundcloud.ts';
+import { mapYtDlpErrorToFrench, parseYtDlpVideoJson } from './videoMeta.ts';
+
+const execFileAsync = promisify(execFile);
+const EXPLICIT_FFMPEG_BIN = process.env.FFMPEG_PATH?.trim() || null;
+
+const MAX_VIDEO_BYTES = 60 * 1024 * 1024;
+const VIDEO_CACHE_TTL_MS = 90_000;
+const MAX_VIDEO_CACHE_ENTRIES = 4;
+const YTDLP_DOWNLOAD_URL =
+  'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
+const RUNTIME_YTDLP_PATH = path.join(os.tmpdir(), 'sounddrop-bin', 'yt-dlp');
+
+let resolvedYtDlpBinPromise: Promise<string> | null = null;
+const downloadCache = new Map<
+  string,
+  { expiresAt: number; result: DownloadedVideoResult }
+>();
+const inFlightDownloads = new Map<string, Promise<DownloadedVideoResult>>();
+const metaCache = new Map<string, { expiresAt: number; video: ResolvedVideo }>();
+const inFlightMeta = new Map<string, Promise<ResolvedVideo>>();
+
+async function fileExistsExecutable(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function ensureYtDlpBinary(): Promise<string> {
+  if (resolvedYtDlpBinPromise) {
+    return resolvedYtDlpBinPromise;
+  }
+
+  resolvedYtDlpBinPromise = (async () => {
+    const candidates = [
+      process.env.YTDLP_PATH?.trim(),
+      '/usr/local/bin/yt-dlp',
+      '/usr/bin/yt-dlp',
+      '/tmp/ytdlp-test/yt-dlp',
+      RUNTIME_YTDLP_PATH,
+    ].filter((c): c is string => Boolean(c));
+
+    for (const candidate of candidates) {
+      if (await fileExistsExecutable(candidate)) {
+        return candidate;
+      }
+    }
+
+    // Try system PATH directly
+    try {
+      await execFileAsync('yt-dlp', ['--version'], { timeout: 5000 });
+      return 'yt-dlp';
+    } catch {
+      // Download official standalone zipapp once into tmpdir
+    }
+
+    await fs.mkdir(path.dirname(RUNTIME_YTDLP_PATH), { recursive: true });
+    const res = await fetch(YTDLP_DOWNLOAD_URL, {
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!res.ok) {
+      throw new Error(
+        "Impossible d'initialiser l'extracteur vidéo yt-dlp sur ce serveur."
+      );
+    }
+    const bytes = Buffer.from(await res.arrayBuffer());
+    await fs.writeFile(RUNTIME_YTDLP_PATH, bytes, { mode: 0o755 });
+    await fs.chmod(RUNTIME_YTDLP_PATH, 0o755);
+    return RUNTIME_YTDLP_PATH;
+  })();
+
+  try {
+    return await resolvedYtDlpBinPromise;
+  } catch (err) {
+    resolvedYtDlpBinPromise = null;
+    throw err;
+  }
+}
+
+async function prepareOptionalCookies(tmpDir: string): Promise<string | null> {
+  const pathEnv = process.env.YTDLP_COOKIES_PATH?.trim();
+  if (pathEnv) {
+    try {
+      await fs.access(pathEnv, fs.constants.R_OK);
+      return pathEnv;
+    } catch {
+      // Fallback to B64 if path unreadable
+    }
+  }
+
+  const b64 = process.env.YTDLP_COOKIES_B64?.trim();
+  if (!b64) return null;
+
+  try {
+    const decoded = Buffer.from(b64, 'base64').toString('utf8');
+    if (!decoded.trim()) return null;
+    const cookiePath = path.join(tmpDir, 'cookies.txt');
+    await fs.writeFile(cookiePath, decoded, { mode: 0o600 });
+    return cookiePath;
+  } catch {
+    return null;
+  }
+}
+
+function validateVideoInput(rawInput: string): {
+  url: string;
+  platform: VideoPlatform;
+} {
+  const validated = parseAndValidateMediaUrl(rawInput);
+  if (!validated.valid) {
+    throw new Error(validated.error);
+  }
+  if (!isVideoPlatform(validated.platform)) {
+    throw new Error(
+      'Ce lien n’est pas une vidéo YouTube, Facebook, TikTok ou Instagram.'
+    );
+  }
+  return { url: validated.url, platform: validated.platform };
+}
+
+function extractStderrMessage(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const e = err as { stderr?: unknown; message?: unknown };
+    const stderr = typeof e.stderr === 'string' ? e.stderr : '';
+    const msg = typeof e.message === 'string' ? e.message : '';
+    return `${stderr}\n${msg}`.trim();
+  }
+  return String(err);
+}
+
+export async function resolveVideoMetadata(
+  rawInput: string
+): Promise<ResolvedVideo> {
+  const { url, platform } = validateVideoInput(rawInput);
+  const now = Date.now();
+  const cached = metaCache.get(url);
+  if (cached && cached.expiresAt > now) {
+    return cached.video;
+  }
+
+  const pending = inFlightMeta.get(url);
+  if (pending) return pending;
+
+  const task = (async () => {
+    const ytDlpBin = await ensureYtDlpBinary();
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sounddrop-vmeta-'));
+
+    try {
+      const cookiePath = await prepareOptionalCookies(tmpDir);
+      const args = [
+        '--dump-single-json',
+        '--no-warnings',
+        '--no-playlist',
+        '--skip-download',
+        ...(cookiePath ? ['--cookies', cookiePath] : []),
+        '--',
+        url,
+      ];
+
+      let stdout = '';
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const execRes = await execFileAsync(ytDlpBin, args, {
+            timeout: 30000,
+            maxBuffer: 10 * 1024 * 1024,
+          });
+          stdout = execRes.stdout;
+          break;
+        } catch (err) {
+          const errText = extractStderrMessage(err);
+          if (
+            attempt < 2 &&
+            platform === 'tiktok' &&
+            errText.includes('Unexpected response')
+          ) {
+            await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
+            continue;
+          }
+          throw new Error(mapYtDlpErrorToFrench(errText, platform));
+        }
+      }
+
+      const parsed = JSON.parse(stdout) as Record<string, unknown>;
+      const video = parseYtDlpVideoJson(parsed, platform, url);
+      metaCache.set(url, { expiresAt: Date.now() + VIDEO_CACHE_TTL_MS, video });
+      while (metaCache.size > 16) {
+        const oldestKey = metaCache.keys().next().value;
+        if (!oldestKey) break;
+        metaCache.delete(oldestKey);
+      }
+      return video;
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      inFlightMeta.delete(url);
+    }
+  })();
+
+  inFlightMeta.set(url, task);
+  return task;
+}
+
+export interface DownloadedVideoResult {
+  video: ResolvedVideo;
+  buffer: Buffer;
+  sizeBytes: number;
+  filename: string;
+  mimeType: 'video/mp4' | 'audio/mpeg';
+  telegramSizeOk: boolean;
+}
+
+export async function downloadVideoMedia(
+  rawInput: string,
+  options: { audioOnly?: boolean; telegramTarget?: boolean } = {}
+): Promise<DownloadedVideoResult> {
+  const { url, platform } = validateVideoInput(rawInput);
+  const audioOnly = Boolean(options.audioOnly);
+  const telegramTarget = Boolean(options.telegramTarget);
+  const cacheKey = `${url}|audio=${audioOnly}|tg=${telegramTarget}`;
+
+  const now = Date.now();
+  const cached = downloadCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
+  }
+
+  const pending = inFlightDownloads.get(cacheKey);
+  if (pending) return pending;
+
+  const task = (async () => {
+    const ytDlpBin = await ensureYtDlpBinary();
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sounddrop-vid-'));
+
+    try {
+      const cookiePath = await prepareOptionalCookies(tmpDir);
+      const outputTemplate = path.join(tmpDir, 'media.%(ext)s');
+
+      const formatSelector = audioOnly
+        ? 'bestaudio/best'
+        : telegramTarget
+          ? 'bv*[filesize<45M][ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[filesize<45M][ext=mp4][vcodec^=h264][format_id!=download]/b[filesize<45M][ext=mp4][vcodec^=avc]/b[filesize<45M][ext=mp4][vcodec^=h264]/bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[ext=mp4][vcodec^=h264]/b[ext=mp4]/b'
+          : 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b';
+
+      const args = [
+        '--no-warnings',
+        '--no-playlist',
+        '--no-exec',
+        '--max-filesize',
+        '60M',
+        ...(EXPLICIT_FFMPEG_BIN ? ['--ffmpeg-location', EXPLICIT_FFMPEG_BIN] : []),
+        '-f',
+        formatSelector,
+        ...(audioOnly
+          ? ['-x', '--audio-format', 'mp3', '--audio-quality', '192K']
+          : ['--merge-output-format', 'mp4']),
+        '--print-json',
+        ...(cookiePath ? ['--cookies', cookiePath] : []),
+        '-o',
+        outputTemplate,
+        '--',
+        url,
+      ];
+
+      let stdout = '';
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          const execRes = await execFileAsync(ytDlpBin, args, {
+            timeout: 120000,
+            maxBuffer: 15 * 1024 * 1024,
+          });
+          stdout = execRes.stdout;
+          break;
+        } catch (err) {
+          const errText = extractStderrMessage(err);
+          if (
+            attempt < 2 &&
+            platform === 'tiktok' &&
+            errText.includes('Unexpected response')
+          ) {
+            await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
+            continue;
+          }
+          throw new Error(mapYtDlpErrorToFrench(errText, platform));
+        }
+      }
+
+      const expectedExt = audioOnly ? '.mp3' : '.mp4';
+      const files = await fs.readdir(tmpDir);
+      const mediaFile =
+        files.find((f) => f === `media${expectedExt}`) ||
+        files.find(
+          (f) => f.startsWith('media.') && !f.endsWith('.part') && !f.endsWith('.ytdl')
+        );
+
+      if (!mediaFile) {
+        throw new Error(
+          'Le téléchargement de la vidéo n’a produit aucun fichier exploitable.'
+        );
+      }
+
+      const fullPath = path.join(tmpDir, mediaFile);
+      const stat = await fs.stat(fullPath);
+      if (stat.size > MAX_VIDEO_BYTES) {
+        throw new Error(
+          'Cette vidéo dépasse la limite de taille maximale autorisée (60 Mo).'
+        );
+      }
+
+      const buffer = await fs.readFile(fullPath);
+      const jsonLine = stdout
+        .trim()
+        .split('\n')
+        .reverse()
+        .find((line) => line.startsWith('{'));
+      const rawMeta = jsonLine
+        ? (JSON.parse(jsonLine) as Record<string, unknown>)
+        : {};
+      const video = parseYtDlpVideoJson(rawMeta, platform, url);
+      if (audioOnly) {
+        video.formatLabel = 'MP3 extrait (192 kbps)';
+      }
+
+      const filename = sanitizeDownloadFilename(
+        video.uploader,
+        video.title,
+        audioOnly ? 'mp3' : 'mp4'
+      );
+
+      const result: DownloadedVideoResult = {
+        video,
+        buffer,
+        sizeBytes: buffer.byteLength,
+        filename,
+        mimeType: audioOnly ? 'audio/mpeg' : 'video/mp4',
+        telegramSizeOk: buffer.byteLength <= TELEGRAM_MAX_AUDIO_BYTES,
+      };
+
+      downloadCache.set(cacheKey, {
+        expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
+        result,
+      });
+      while (downloadCache.size > MAX_VIDEO_CACHE_ENTRIES) {
+        const oldestKey = downloadCache.keys().next().value;
+        if (!oldestKey) break;
+        downloadCache.delete(oldestKey);
+      }
+
+      return result;
+    } finally {
+      await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+      inFlightDownloads.delete(cacheKey);
+    }
+  })();
+
+  inFlightDownloads.set(cacheKey, task);
+  return task;
+}

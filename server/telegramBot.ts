@@ -14,6 +14,11 @@ import {
 import { formatTelegramCaption } from './soundcloudHydration.ts';
 import { downloadTrackMp3AnyPlatform } from './trackService.ts';
 import {
+  formatVideoTelegramCaption,
+  getVideoPlatformLabel,
+} from './videoMeta.ts';
+import { downloadVideoMedia } from './videoService.ts';
+import {
   deriveWebhookSecret,
   isValidWebhookSecretHeader,
   resolveWebhookBaseUrl,
@@ -60,7 +65,7 @@ export function getWelcomeMessage(): string {
   return [
     'Bienvenue sur SoundDrop Bot.',
     '',
-    'Envoyez simplement un lien SoundCloud ou Spotify (morceau, playlist /sets/, playlist ou album Spotify) et je vous renverrai les fichiers MP3 avec leurs pochettes et métadonnées.',
+    'Envoyez un lien SoundCloud ou Spotify (morceau, playlist, album) pour recevoir vos MP3, ou un lien vidéo YouTube, Facebook, TikTok ou Instagram pour recevoir la vidéo en MP4.',
     '',
     'Commandes disponibles :',
     '/start — Afficher le message de bienvenue',
@@ -72,10 +77,10 @@ export function getHelpMessage(): string {
   return [
     'Aide SoundDrop Bot :',
     '',
-    '• Morceaux SoundCloud : soundcloud.com/artiste/titre, m.soundcloud.com/..., on.soundcloud.com/...',
-    '• Morceaux Spotify : open.spotify.com/track/... et spotify.link/... (résolution audio via SoundCloud).',
-    '• Playlists & albums : soundcloud.com/.../sets/..., open.spotify.com/playlist/... et open.spotify.com/album/... (envoi séquentiel jusqu’à 20 titres par message).',
-    '• Limite Telegram : chaque fichier audio envoyé dans le chat ne peut pas dépasser 50 Mo.',
+    '• Audio : morceaux et playlists SoundCloud (/sets/) et Spotify (/track/, /playlist/, /album/).',
+    '• Vidéo MP4 : YouTube (watch, youtu.be, Shorts), Facebook (watch, reel, fb.watch), TikTok et Instagram (reel, p, tv).',
+    '• Playlists : envoi séquentiel jusqu’à 20 morceaux MP3 par message.',
+    '• Limite Telegram : chaque fichier envoyé dans le chat ne peut pas dépasser 50 Mo.',
   ].join('\n');
 }
 
@@ -120,15 +125,75 @@ function registerHandlers(bot: Bot, token: string): void {
     }
 
     const statusMsg = await ctx.reply(
-      validation.isPlaylist
-        ? 'Analyse de la playlist en cours...'
-        : validation.platform === 'spotify'
-          ? 'Recherche et extraction du morceau Spotify en cours...'
-          : 'Extraction du morceau en cours...'
+      validation.mediaCategory === 'video'
+        ? `Extraction de la vidéo ${validation.platform.toUpperCase()} en cours...`
+        : validation.isPlaylist
+          ? 'Analyse de la playlist en cours...'
+          : validation.platform === 'spotify'
+            ? 'Recherche et extraction du morceau Spotify en cours...'
+            : 'Extraction du morceau en cours...'
     );
 
     try {
       const canonical = await resolveCanonicalMediaUrl(validation.url);
+
+      if (canonical.mediaCategory === 'video') {
+        await ctx.replyWithChatAction('upload_video');
+        const vidResult = await downloadVideoMedia(canonical.url, {
+          telegramTarget: true,
+        });
+
+        if (!vidResult.telegramSizeOk) {
+          addExtractionRecord({
+            source: 'telegram',
+            status: 'error',
+            url: canonical.url,
+            title: vidResult.video.title,
+            artist: vidResult.video.uploader,
+            durationMs: vidResult.video.durationMs,
+            sizeBytes: vidResult.sizeBytes,
+            artworkUrl: vidResult.video.thumbnailUrl,
+            errorMessage: `Vidéo trop volumineuse pour Telegram (${formatBytes(vidResult.sizeBytes)} > 49 Mo).`,
+          });
+          await ctx.api.editMessageText(
+            ctx.chat.id,
+            statusMsg.message_id,
+            `Cette vidéo pèse ${formatBytes(vidResult.sizeBytes)}, ce qui dépasse la limite de 50 Mo imposée par Telegram. Téléchargez-la via l’interface web.`
+          );
+          return;
+        }
+
+        const caption = formatVideoTelegramCaption(vidResult.video);
+        await ctx.replyWithVideo(
+          new InputFile(vidResult.buffer, vidResult.filename),
+          {
+            caption,
+            duration:
+              vidResult.video.durationMs > 0
+                ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
+                : undefined,
+            supports_streaming: true,
+          }
+        );
+
+        botProcessedCount += 1;
+        addExtractionRecord({
+          source: 'telegram',
+          status: 'success',
+          url: vidResult.video.permalinkUrl || canonical.url,
+          title: `${vidResult.video.title} (${getVideoPlatformLabel(vidResult.video.platform)})`,
+          artist: vidResult.video.uploader,
+          durationMs: vidResult.video.durationMs,
+          sizeBytes: vidResult.sizeBytes,
+          artworkUrl: vidResult.video.thumbnailUrl,
+          errorMessage: null,
+        });
+
+        await ctx.api
+          .deleteMessage(ctx.chat.id, statusMsg.message_id)
+          .catch(() => {});
+        return;
+      }
 
       if (canonical.isPlaylist) {
         const playlist = await resolvePlaylistAnyPlatform(canonical.url);

@@ -201,4 +201,66 @@ test('describeDetectedMediaUrl detects SoundCloud and Spotify tracks, playlists,
     describeDetectedMediaUrl('https://spotify.link/abc123')?.kind,
     'shortlink'
   );
+  assert.equal(
+    describeDetectedMediaUrl('https://youtu.be/jNQXAC9IVRw')?.label,
+    'Vidéo YouTube détectée'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://www.youtube.com/shorts/abc1234567')?.label,
+    'YouTube Shorts détecté'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://www.facebook.com/watch/?v=10153231379946729')?.label,
+    'Vidéo Facebook détectée'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://www.tiktok.com/@tiktok/video/7106594312292453675')?.label,
+    'Vidéo TikTok détectée'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://www.instagram.com/reel/C8abc12345/?igsh=xyz')?.label,
+    'Vidéo / Reel Instagram détecté'
+  );
+});
+
+test('parseAndValidateMediaUrl validates YouTube, Facebook, TikTok, and Instagram video URLs', () => {
+  const yt = parseAndValidateMediaUrl('https://youtu.be/jNQXAC9IVRw?si=test');
+  assert.equal(yt.valid, true);
+  if (yt.valid) {
+    assert.equal(yt.platform, 'youtube');
+    assert.equal(yt.mediaCategory, 'video');
+    assert.equal(yt.url, 'https://www.youtube.com/watch?v=jNQXAC9IVRw');
+  }
+
+  const fb = parseAndValidateMediaUrl('https://fb.watch/abc12345/');
+  assert.equal(fb.valid, true);
+  if (fb.valid) {
+    assert.equal(fb.platform, 'facebook');
+    assert.equal(fb.mediaCategory, 'video');
+  }
+
+  const tt = parseAndValidateMediaUrl(
+    'https://www.tiktok.com/@tiktok/video/7106594312292453675?is_from_webapp=1'
+  );
+  assert.equal(tt.valid, true);
+  if (tt.valid) {
+    assert.equal(tt.platform, 'tiktok');
+    assert.equal(tt.mediaCategory, 'video');
+    assert.equal(tt.url, 'https://www.tiktok.com/@tiktok/video/7106594312292453675');
+  }
+
+  const ig = parseAndValidateMediaUrl(
+    'https://www.instagram.com/reels/C8abc12345/?igsh=xyz'
+  );
+  assert.equal(ig.valid, true);
+  if (ig.valid) {
+    assert.equal(ig.platform, 'instagram');
+    assert.equal(ig.mediaCategory, 'video');
+    assert.equal(ig.url, 'https://www.instagram.com/reel/C8abc12345/');
+  }
+
+  assert.equal(
+    sanitizeDownloadFilename('Channel', 'Clip:2026', 'mp4'),
+    'Channel - Clip2026.mp4'
+  );
 });

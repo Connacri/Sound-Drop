@@ -26,6 +26,19 @@ export interface ResolvedTrack {
   sourcePlatform?: 'soundcloud' | 'spotify';
 }
 
+export interface ResolvedVideo {
+  id: string;
+  title: string;
+  uploader: string;
+  durationMs: number;
+  permalinkUrl: string;
+  thumbnailUrl: string | null;
+  platform: 'youtube' | 'facebook' | 'tiktok' | 'instagram';
+  resolutionLabel: string;
+  formatLabel: string;
+  filesizeApproxBytes: number | null;
+}
+
 export interface PlaylistTrackItem {
   index: number;
   id: string;
@@ -74,7 +87,8 @@ export interface SimulatorChatItem {
   sender: 'user' | 'bot';
   text: string;
   timestamp: string;
-  kind?: 'text' | 'audio' | 'playlist' | 'error';
+  kind?: 'text' | 'audio' | 'playlist' | 'video' | 'error';
   track?: ResolvedTrack;
   playlist?: ResolvedPlaylist;
+  video?: ResolvedVideo;
 }

@@ -3,6 +3,7 @@ import {
   Download,
   FolderArchive,
   Loader2,
+  Music,
   RotateCcw,
   Send,
 } from 'lucide-react';
@@ -66,8 +67,9 @@ export function TelegramSimulator({
           </h1>
           <p className="mt-0.5 text-xs text-[#63605A]">
             Testez <span className="font-mono">/start</span>,{' '}
-            <span className="font-mono">/help</span> ou envoyez un lien de
-            morceau ou playlist SoundCloud / Spotify ({botHandle}).
+            <span className="font-mono">/help</span> ou envoyez un lien
+            SoundCloud, Spotify, YouTube, Facebook, TikTok ou Instagram (
+            {botHandle}).
           </p>
         </div>
 
@@ -112,7 +114,75 @@ export function TelegramSimulator({
                   </div>
                 )}
 
-                {msg.playlist ? (
+                {msg.video ? (
+                  <div className="space-y-3" data-testid="simulator-video-bubble">
+                    <div className="flex items-center gap-3">
+                      <ArtworkThumb
+                        src={msg.video.thumbnailUrl}
+                        alt={`Miniature de ${msg.video.title}`}
+                        sizeClass="h-14 w-14"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-[#161615]">
+                          {msg.video.title}
+                        </p>
+                        <p className="truncate text-xs text-[#63605A]">
+                          {msg.video.uploader}
+                          {msg.video.durationMs > 0 && (
+                            <>
+                              {' '}
+                              ·{' '}
+                              <span className="font-mono tabular-nums">
+                                {formatDurationMs(msg.video.durationMs)}
+                              </span>
+                            </>
+                          )}{' '}
+                          · {msg.video.resolutionLabel}
+                        </p>
+                      </div>
+                    </div>
+
+                    <video
+                      controls
+                      preload="none"
+                      playsInline
+                      poster={msg.video.thumbnailUrl ?? undefined}
+                      src={`/api/video/download?url=${encodeURIComponent(
+                        msg.video.permalinkUrl
+                      )}&inline=1`}
+                      className="max-h-56 w-full min-w-[220px] rounded-lg bg-[#161615]"
+                      aria-label={`Lire la vidéo ${msg.video.title}`}
+                    />
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F0EEE9] pt-2">
+                      <span className="text-xs text-[#63605A]">
+                        {msg.video.formatLabel}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <a
+                          href={`/api/video/download?url=${encodeURIComponent(
+                            msg.video.permalinkUrl
+                          )}&audio=1`}
+                          download
+                          className="inline-flex items-center gap-1 text-xs font-medium text-[#161615] hover:underline"
+                        >
+                          <Music className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>MP3</span>
+                        </a>
+                        <a
+                          href={`/api/video/download?url=${encodeURIComponent(
+                            msg.video.permalinkUrl
+                          )}`}
+                          download
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Télécharger MP4</span>
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                ) : msg.playlist ? (
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
                       <ArtworkThumb
@@ -250,7 +320,7 @@ export function TelegramSimulator({
           <div className="flex items-start">
             <div className="inline-flex items-center gap-2 rounded-2xl rounded-bl-sm bg-white px-4 py-3 text-xs font-medium text-[#63605A]">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D43E00]" aria-hidden="true" />
-              <span>Le bot extrait le morceau...</span>
+              <span>Le bot extrait le média...</span>
             </div>
           </div>
         )}
@@ -319,19 +389,43 @@ export function TelegramSimulator({
           >
             Playlist Spotify
           </button>
+          <button
+            type="button"
+            disabled={isSending}
+            onClick={() =>
+              void onSendMessage(
+                'https://www.tiktok.com/@tiktok/video/7106594312292453675'
+              )
+            }
+            className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#1D4ED8] hover:bg-[#F2F0EC] disabled:opacity-50"
+          >
+            Vidéo TikTok
+          </button>
+          <button
+            type="button"
+            disabled={isSending}
+            onClick={() =>
+              void onSendMessage(
+                'https://www.facebook.com/watch/?v=10153231379946729'
+              )
+            }
+            className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#1D4ED8] hover:bg-[#F2F0EC] disabled:opacity-50"
+          >
+            Vidéo Facebook
+          </button>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-1.5">
           <div className="flex gap-3">
             <label htmlFor="simulator-message-input" className="sr-only">
-              Message ou lien SoundCloud / Spotify à envoyer au bot
+              Message ou lien audio/vidéo à envoyer au bot
             </label>
             <input
               id="simulator-message-input"
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Collez un lien (morceau ou playlist SoundCloud/Spotify), ou tapez /help"
+              placeholder="Collez un lien (SoundCloud, Spotify, YouTube, TikTok, Facebook, Instagram), ou tapez /help"
               className="min-h-[44px] flex-1 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3.5 py-2 text-sm text-[#161615] placeholder:text-[#8A867E] focus:border-[#D43E00] focus:bg-white focus:outline-none"
             />
             <button
@@ -346,9 +440,11 @@ export function TelegramSimulator({
           {detectedHint && (
             <p
               className={`text-xs font-medium ${
-                detectedHint.platform === 'spotify'
-                  ? 'text-[#15803D]'
-                  : 'text-[#D43E00]'
+                detectedHint.kind === 'video'
+                  ? 'text-[#1D4ED8]'
+                  : detectedHint.platform === 'spotify'
+                    ? 'text-[#15803D]'
+                    : 'text-[#D43E00]'
               }`}
             >
               Détection auto : {detectedHint.label}

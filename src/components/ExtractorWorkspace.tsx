@@ -2,23 +2,28 @@ import {
   AlertCircle,
   Download,
   ExternalLink,
+  Film,
   FolderArchive,
   Loader2,
   MessageSquare,
+  Music,
   Play,
   Send,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
   describeDetectedMediaUrl,
+  formatBytes,
   formatDurationMs,
   parseAndValidateMediaUrl,
+  type SupportedPlatform,
 } from '../lib/soundcloudUrl.ts';
 import type {
   BotStatus,
   PlaylistTrackItem,
   ResolvedPlaylist,
   ResolvedTrack,
+  ResolvedVideo,
 } from '../types/bot.ts';
 import { ArtworkThumb } from './ArtworkThumb.tsx';
 
@@ -27,6 +32,7 @@ interface ExtractorWorkspaceProps {
   onUrlInputChange: (value: string) => void;
   resolvedTrack: ResolvedTrack | null;
   resolvedPlaylist: ResolvedPlaylist | null;
+  resolvedVideo: ResolvedVideo | null;
   onTrackResolved: (track: ResolvedTrack | null) => void;
   botStatus: BotStatus;
   onDownloadTriggered: () => void;
@@ -43,14 +49,36 @@ const SPOTIFY_EXAMPLE_URL =
 const SC_PLAYLIST_EXAMPLE_URL = 'https://soundcloud.com/forss/sets/soulhack';
 const SP_PLAYLIST_EXAMPLE_URL =
   'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M';
+const TIKTOK_EXAMPLE_URL =
+  'https://www.tiktok.com/@tiktok/video/7106594312292453675';
+const FACEBOOK_EXAMPLE_URL =
+  'https://www.facebook.com/watch/?v=10153231379946729';
 
 const ZIP_BATCH_SIZE = 25;
+
+function getPlatformDisplayName(platform: SupportedPlatform): string {
+  switch (platform) {
+    case 'youtube':
+      return 'YouTube';
+    case 'facebook':
+      return 'Facebook';
+    case 'tiktok':
+      return 'TikTok';
+    case 'instagram':
+      return 'Instagram';
+    case 'spotify':
+      return 'Spotify';
+    case 'soundcloud':
+      return 'SoundCloud';
+  }
+}
 
 export function ExtractorWorkspace({
   urlInput,
   onUrlInputChange,
   resolvedTrack,
   resolvedPlaylist,
+  resolvedVideo,
   botStatus,
   onDownloadTriggered,
   onOpenInSimulator,
@@ -104,6 +132,18 @@ export function ExtractorWorkspace({
 
   const streamHref = resolvedTrack
     ? `/api/soundcloud/download?url=${encodeURIComponent(resolvedTrack.permalinkUrl)}&inline=1`
+    : undefined;
+
+  const videoDownloadHref = resolvedVideo
+    ? `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}`
+    : '#';
+
+  const videoAudioHref = resolvedVideo
+    ? `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&audio=1`
+    : '#';
+
+  const videoStreamHref = resolvedVideo
+    ? `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&inline=1`
     : undefined;
 
   const previewTrack: ResolvedTrack = resolvedTrack ?? {
@@ -163,12 +203,12 @@ export function ExtractorWorkspace({
             id="extractor-heading"
             className="headline-balance font-display text-2xl font-bold tracking-tight text-[#161615] sm:text-3xl"
           >
-            Télécharger un morceau ou une playlist en MP3
+            Télécharger audio ou vidéo en un lien
           </h1>
-          <p className="mt-2 max-w-[62ch] text-sm leading-relaxed text-[#63605A]">
-            Un seul champ pour tout coller : morceau, playlist ou album
-            SoundCloud et Spotify. Récupérez les MP3 avec pochette ou toute la
-            playlist en archive ZIP.
+          <p className="mt-2 max-w-[64ch] text-sm leading-relaxed text-[#63605A]">
+            Un seul champ pour tout coller : morceau ou playlist SoundCloud et
+            Spotify en MP3/ZIP, ou vidéo YouTube, Facebook, TikTok et Instagram
+            en MP4.
           </p>
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
@@ -177,7 +217,7 @@ export function ExtractorWorkspace({
                 htmlFor="sc-url-input"
                 className="block text-sm font-medium text-[#161615]"
               >
-                Lien unique SoundCloud ou Spotify (morceau, playlist ou album)
+                Lien unique (SoundCloud, Spotify, YouTube, Facebook, TikTok, Instagram)
               </label>
               <div className="mt-2 flex flex-col gap-3 sm:flex-row">
                 <input
@@ -186,7 +226,7 @@ export function ExtractorWorkspace({
                   type="url"
                   inputMode="url"
                   autoComplete="off"
-                  placeholder="https://soundcloud.com/... ou https://open.spotify.com/..."
+                  placeholder="https://... (SoundCloud, Spotify, YouTube, TikTok, Facebook, Instagram)"
                   value={urlInput}
                   onChange={(e) => {
                     onUrlInputChange(e.target.value);
@@ -209,9 +249,11 @@ export function ExtractorWorkspace({
                     </>
                   ) : (
                     <span>
-                      {detectedHint?.kind === 'playlist'
-                        ? 'Charger la playlist'
-                        : 'Extraire l’audio'}
+                      {detectedHint?.kind === 'video'
+                        ? 'Extraire la vidéo'
+                        : detectedHint?.kind === 'playlist'
+                          ? 'Charger la playlist'
+                          : 'Extraire l’audio'}
                     </span>
                   )}
                 </button>
@@ -222,15 +264,17 @@ export function ExtractorWorkspace({
                   data-testid="detected-media-hint"
                   className={`text-xs ${
                     detectedHint
-                      ? detectedHint.platform === 'spotify'
-                        ? 'font-medium text-[#15803D]'
-                        : 'font-medium text-[#D43E00]'
+                      ? detectedHint.kind === 'video'
+                        ? 'font-medium text-[#1D4ED8]'
+                        : detectedHint.platform === 'spotify'
+                          ? 'font-medium text-[#15803D]'
+                          : 'font-medium text-[#D43E00]'
                       : 'text-[#63605A]'
                   }`}
                 >
                   {detectedHint
                     ? `Détection auto : ${detectedHint.label}`
-                    : 'Champ unique : détection auto morceau ou playlist (SoundCloud & Spotify)'}
+                    : 'Champ unique : détection auto audio, playlist ou vidéo (SoundCloud, Spotify, YouTube, Facebook, TikTok, Instagram)'}
                 </p>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <button
@@ -260,6 +304,20 @@ export function ExtractorWorkspace({
                     className="text-xs font-medium text-[#15803D] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]"
                   >
                     Playlist Spotify
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUseExample(TIKTOK_EXAMPLE_URL)}
+                    className="text-xs font-medium text-[#1D4ED8] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                  >
+                    Vidéo TikTok
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUseExample(FACEBOOK_EXAMPLE_URL)}
+                    className="text-xs font-medium text-[#1D4ED8] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                  >
+                    Vidéo Facebook
                   </button>
                 </div>
               </div>
@@ -292,6 +350,115 @@ export function ExtractorWorkspace({
                 <div className="h-5 w-2/3 rounded bg-[#ECEAE4]" />
                 <div className="h-4 w-1/2 rounded bg-[#ECEAE4]" />
                 <div className="h-9 w-40 rounded bg-[#ECEAE4]" />
+              </div>
+            </div>
+          ) : resolvedVideo ? (
+            <div className="space-y-5" data-testid="resolved-video-card">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                <ArtworkThumb
+                  src={resolvedVideo.thumbnailUrl}
+                  alt={`Miniature de ${resolvedVideo.title}`}
+                  sizeClass="h-24 w-24"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 className="truncate font-display text-lg font-bold text-[#161615]">
+                      {resolvedVideo.title}
+                    </h2>
+                    <a
+                      href={resolvedVideo.permalinkUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#63605A] hover:text-[#161615] whitespace-nowrap shrink-0"
+                    >
+                      <span>
+                        Ouvrir sur {getPlatformDisplayName(resolvedVideo.platform)}
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#63605A]">
+                    <span className="font-medium text-[#161615]">
+                      {resolvedVideo.uploader}
+                    </span>
+                    {resolvedVideo.durationMs > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          {formatDurationMs(resolvedVideo.durationMs)}
+                        </span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span>{getPlatformDisplayName(resolvedVideo.platform)}</span>
+                    {resolvedVideo.resolutionLabel && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          {resolvedVideo.resolutionLabel}
+                        </span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span>{resolvedVideo.formatLabel}</span>
+                    {resolvedVideo.filesizeApproxBytes && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums">
+                          ~{formatBytes(resolvedVideo.filesizeApproxBytes)}
+                        </span>
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <video
+                  controls
+                  preload="none"
+                  playsInline
+                  poster={resolvedVideo.thumbnailUrl ?? undefined}
+                  src={videoStreamHref}
+                  className="max-h-[340px] w-full rounded-lg bg-[#161615]"
+                  aria-label={`Lire la vidéo ${resolvedVideo.title}`}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href={videoDownloadHref}
+                  download
+                  onClick={handleDownloadClick}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#2E2E2B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#161615]"
+                >
+                  {isDownloading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Download className="h-4 w-4" aria-hidden="true" />
+                  )}
+                  <span>Télécharger la vidéo (MP4)</span>
+                </a>
+
+                <a
+                  href={videoAudioHref}
+                  download
+                  onClick={handleDownloadClick}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#F2F0EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                >
+                  <Music className="h-4 w-4" aria-hidden="true" />
+                  <span>Audio seul (MP3)</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenInSimulator(resolvedVideo.permalinkUrl)}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                >
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                  <span>Simuler dans Telegram</span>
+                </button>
               </div>
             </div>
           ) : resolvedPlaylist ? (
@@ -562,11 +729,11 @@ export function ExtractorWorkspace({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-medium text-[#161615]">
-                  Aucun morceau ou playlist analysé pour le moment
+                  Aucun média analysé pour le moment
                 </p>
                 <p className="mt-0.5 text-xs text-[#63605A]">
-                  Collez une URL SoundCloud ou Spotify ci-dessus (titre ou
-                  playlist) ou chargez un exemple.
+                  Collez une URL SoundCloud, Spotify, YouTube, Facebook, TikTok
+                  ou Instagram ci-dessus ou chargez un exemple.
                 </p>
               </div>
               <button
@@ -593,11 +760,13 @@ export function ExtractorWorkspace({
                 Aperçu Telegram
               </h2>
               <p className="text-xs text-[#63605A]">
-                {resolvedPlaylist
-                  ? 'Envoi séquentiel généré pour cette playlist'
-                  : resolvedTrack
-                    ? 'Message généré pour ce morceau'
-                    : 'Aperçu type d’une réponse du bot'}
+                {resolvedVideo
+                  ? 'Envoi vidéo MP4 généré pour ce lien'
+                  : resolvedPlaylist
+                    ? 'Envoi séquentiel généré pour cette playlist'
+                    : resolvedTrack
+                      ? 'Message généré pour ce morceau'
+                      : 'Aperçu type d’une réponse du bot'}
               </p>
             </div>
             <span className="font-mono text-xs text-[#63605A]">
@@ -605,7 +774,50 @@ export function ExtractorWorkspace({
             </span>
           </div>
 
-          {resolvedPlaylist ? (
+          {resolvedVideo ? (
+            <div className="mt-4 space-y-3 rounded-lg bg-[#EDF1F5] p-4">
+              <div className="ml-auto max-w-[88%] rounded-xl rounded-br-sm bg-[#DDF4C8] px-3.5 py-2.5 text-xs text-[#161615]">
+                <p className="break-all font-mono text-[11px] leading-relaxed text-[#14532D]">
+                  {resolvedVideo.permalinkUrl}
+                </p>
+                <p className="mt-1 text-right font-mono text-[10px] tabular-nums text-[#4D7C0F]">
+                  11:52
+                </p>
+              </div>
+
+              <div className="mr-auto max-w-[92%] rounded-xl rounded-bl-sm bg-white p-3 text-xs text-[#161615]">
+                <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-lg bg-[#161615]">
+                  {resolvedVideo.thumbnailUrl ? (
+                    <img
+                      src={resolvedVideo.thumbnailUrl}
+                      alt={resolvedVideo.title}
+                      className="h-full w-full object-cover opacity-85"
+                    />
+                  ) : null}
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/90 text-[#161615]">
+                      <Film className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                  </div>
+                  <span className="absolute right-2 bottom-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-white">
+                    {resolvedVideo.durationMs > 0
+                      ? formatDurationMs(resolvedVideo.durationMs)
+                      : 'MP4'}
+                  </span>
+                </div>
+
+                <div className="mt-2.5 space-y-0.5 text-[11px] leading-relaxed text-[#3F3E3A]">
+                  <p className="font-semibold text-[#161615]">
+                    {resolvedVideo.uploader} — {resolvedVideo.title}
+                  </p>
+                  <p className="text-[#63605A]">
+                    Plateforme : {getPlatformDisplayName(resolvedVideo.platform)}{' '}
+                    · {resolvedVideo.resolutionLabel} · MP4
+                  </p>
+                </div>
+              </div>
+            </div>
+          ) : resolvedPlaylist ? (
             <div className="mt-4 space-y-3 rounded-lg bg-[#EDF1F5] p-4">
               <div className="ml-auto max-w-[88%] rounded-xl rounded-br-sm bg-[#DDF4C8] px-3.5 py-2.5 text-xs text-[#161615]">
                 <p className="break-all font-mono text-[11px] leading-relaxed text-[#14532D]">
@@ -702,12 +914,18 @@ export function ExtractorWorkspace({
         </div>
 
         <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#E6E4DF] pt-4 text-xs text-[#63605A]">
-          <span>Extraction MP3 automatique sur Telegram</span>
+          <span>
+            {resolvedVideo
+              ? 'Extraction MP4 automatique sur Telegram'
+              : 'Extraction MP3 automatique sur Telegram'}
+          </span>
           <button
             type="button"
             onClick={() =>
               onOpenInSimulator(
-                resolvedPlaylist?.permalinkUrl || previewTrack.permalinkUrl
+                resolvedVideo?.permalinkUrl ||
+                  resolvedPlaylist?.permalinkUrl ||
+                  previewTrack.permalinkUrl
               )
             }
             className="inline-flex items-center gap-1.5 font-semibold text-[#D43E00] whitespace-nowrap shrink-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"

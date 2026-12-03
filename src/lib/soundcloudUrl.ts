@@ -1,9 +1,12 @@
-export type SupportedPlatform = 'soundcloud' | 'spotify';
+export type VideoPlatform = 'youtube' | 'facebook' | 'tiktok' | 'instagram';
+export type AudioPlatform = 'soundcloud' | 'spotify';
+export type SupportedPlatform = AudioPlatform | VideoPlatform;
 export type SpotifyResourceType = 'track' | 'playlist' | 'album';
 
 export interface ValidatedTrackUrl {
   valid: true;
   platform: SupportedPlatform;
+  mediaCategory: 'audio' | 'video';
   url: string;
   originalUrl: string;
   isShortLink: boolean;
@@ -12,6 +15,7 @@ export interface ValidatedTrackUrl {
   spotifyTrackId?: string;
   spotifyResourceType?: SpotifyResourceType;
   spotifyId?: string;
+  youtubeVideoId?: string;
 }
 
 export interface InvalidTrackUrl {
@@ -38,6 +42,46 @@ const ALLOWED_SPOTIFY_HOSTS = new Set([
   'play.spotify.com',
   'spotify.link',
 ]);
+
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+]);
+
+const ALLOWED_FACEBOOK_HOSTS = new Set([
+  'facebook.com',
+  'www.facebook.com',
+  'm.facebook.com',
+  'web.facebook.com',
+  'fb.watch',
+]);
+
+const ALLOWED_TIKTOK_HOSTS = new Set([
+  'tiktok.com',
+  'www.tiktok.com',
+  'm.tiktok.com',
+  'vm.tiktok.com',
+  'vt.tiktok.com',
+]);
+
+const ALLOWED_INSTAGRAM_HOSTS = new Set([
+  'instagram.com',
+  'www.instagram.com',
+  'm.instagram.com',
+  'instagr.am',
+]);
+
+export function isVideoPlatform(platform: SupportedPlatform): platform is VideoPlatform {
+  return (
+    platform === 'youtube' ||
+    platform === 'facebook' ||
+    platform === 'tiktok' ||
+    platform === 'instagram'
+  );
+}
 
 const NON_TRACK_TOP_SEGMENTS = new Set([
   'discover',
@@ -66,6 +110,11 @@ const TRACKING_QUERY_PARAMS = [
   'utm_term',
   'utm_content',
   'in',
+  'igsh',
+  'mibextid',
+  'fbclid',
+  'is_from_webapp',
+  'sender_device',
 ];
 
 function isBlockedIpOrLocalhost(hostname: string): boolean {
@@ -97,17 +146,11 @@ export function extractFirstUrlFromText(rawText: string): string | null {
     return urlMatch[0].replace(/[),.!?;:]+$/, '');
   }
 
-  if (
-    /^(www\.|m\.|on\.)?soundcloud\.com\/\S+/i.test(trimmed) ||
-    /^(open\.|play\.)?spotify\.com\/\S+/i.test(trimmed) ||
-    /^spotify\.link\/\S+/i.test(trimmed)
-  ) {
-    const bareMatch = trimmed.match(
-      /^(?:(?:www\.|m\.|on\.)?soundcloud\.com|(?:open\.|play\.)?spotify\.com|spotify\.link)\/[^\s<>]+/i
-    );
-    if (bareMatch) {
-      return `https://${bareMatch[0].replace(/[),.!?;:]+$/, '')}`;
-    }
+  const bareDomainRegex =
+    /^(?:(?:www\.|m\.|on\.)?soundcloud\.com|(?:open\.|play\.)?spotify\.com|spotify\.link|(?:www\.|m\.|music\.)?youtube\.com|youtu\.be|(?:www\.|m\.|web\.)?facebook\.com|fb\.watch|(?:www\.|m\.|vm\.|vt\.)?tiktok\.com|(?:www\.|m\.)?instagram\.com|instagr\.am)\/[^\s<>]+/i;
+  const bareMatch = trimmed.match(bareDomainRegex);
+  if (bareMatch) {
+    return `https://${bareMatch[0].replace(/[),.!?;:]+$/, '')}`;
   }
 
   return trimmed;
@@ -131,6 +174,7 @@ function validateSpotifyUrl(
     return {
       valid: true,
       platform: 'spotify',
+      mediaCategory: 'audio',
       url: normalized.toString(),
       originalUrl,
       isShortLink: true,
@@ -139,7 +183,6 @@ function validateSpotifyUrl(
     };
   }
 
-  // Handle optional /intl-fr/track/<id> prefix
   const segments =
     pathSegments[0]?.toLowerCase().startsWith('intl-')
       ? pathSegments.slice(1)
@@ -165,6 +208,7 @@ function validateSpotifyUrl(
     return {
       valid: true,
       platform: 'spotify',
+      mediaCategory: 'audio',
       url: `https://open.spotify.com/${resourceType}/${resourceId}`,
       originalUrl,
       isShortLink: false,
@@ -186,6 +230,7 @@ function validateSpotifyUrl(
   return {
     valid: true,
     platform: 'spotify',
+    mediaCategory: 'audio',
     url: `https://open.spotify.com/track/${resourceId}`,
     originalUrl,
     isShortLink: false,
@@ -197,15 +242,233 @@ function validateSpotifyUrl(
   };
 }
 
+function validateYouTubeUrl(
+  normalized: URL,
+  originalUrl: string,
+  host: string
+): TrackUrlValidationResult {
+  const pathSegments = normalized.pathname
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let videoId: string | undefined;
+
+  if (host === 'youtu.be') {
+    videoId = pathSegments[0];
+  } else if (pathSegments[0] === 'watch') {
+    videoId = normalized.searchParams.get('v')?.trim() || undefined;
+  } else if (
+    pathSegments[0] === 'shorts' ||
+    pathSegments[0] === 'live' ||
+    pathSegments[0] === 'embed'
+  ) {
+    videoId = pathSegments[1];
+  }
+
+  if (!videoId || !/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+    return {
+      valid: false,
+      error:
+        'Lien YouTube incomplet. Veuillez envoyer le lien direct d’une vidéo ou d’un Short YouTube.',
+    };
+  }
+
+  const canonicalUrl =
+    pathSegments[0] === 'shorts'
+      ? `https://www.youtube.com/shorts/${videoId}`
+      : `https://www.youtube.com/watch?v=${videoId}`;
+
+  return {
+    valid: true,
+    platform: 'youtube',
+    mediaCategory: 'video',
+    url: canonicalUrl,
+    originalUrl,
+    isShortLink: host === 'youtu.be',
+    isPlaylist: false,
+    host: 'www.youtube.com',
+    youtubeVideoId: videoId,
+  };
+}
+
+function validateFacebookUrl(
+  normalized: URL,
+  originalUrl: string,
+  host: string
+): TrackUrlValidationResult {
+  const pathSegments = normalized.pathname
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (host === 'fb.watch') {
+    if (pathSegments.length < 1) {
+      return { valid: false, error: 'Lien court fb.watch incomplet.' };
+    }
+    return {
+      valid: true,
+      platform: 'facebook',
+      mediaCategory: 'video',
+      url: normalized.toString(),
+      originalUrl,
+      isShortLink: true,
+      isPlaylist: false,
+      host,
+    };
+  }
+
+  const hasVideoQuery =
+    normalized.pathname === '/watch' ||
+    normalized.pathname === '/watch/'
+      ? Boolean(normalized.searchParams.get('v'))
+      : false;
+  const hasVideoPath =
+    hasVideoQuery ||
+    pathSegments.includes('videos') ||
+    pathSegments[0] === 'reel' ||
+    (pathSegments[0] === 'share' &&
+      (pathSegments[1] === 'v' || pathSegments[1] === 'r' || pathSegments[1] === 'p'));
+
+  if (!hasVideoPath) {
+    return {
+      valid: false,
+      error:
+        'Lien Facebook non reconnu comme vidéo. Envoyez un lien facebook.com/watch?v=..., /reel/... ou fb.watch/...',
+    };
+  }
+
+  return {
+    valid: true,
+    platform: 'facebook',
+    mediaCategory: 'video',
+    url: normalized.toString(),
+    originalUrl,
+    isShortLink: pathSegments[0] === 'share',
+    isPlaylist: false,
+    host,
+  };
+}
+
+function validateTikTokUrl(
+  normalized: URL,
+  originalUrl: string,
+  host: string
+): TrackUrlValidationResult {
+  const pathSegments = normalized.pathname
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const isShort =
+    host === 'vm.tiktok.com' ||
+    host === 'vt.tiktok.com' ||
+    pathSegments[0] === 't';
+
+  if (isShort) {
+    if (pathSegments.length < 1 || (pathSegments[0] === 't' && pathSegments.length < 2)) {
+      return { valid: false, error: 'Lien court TikTok incomplet.' };
+    }
+    return {
+      valid: true,
+      platform: 'tiktok',
+      mediaCategory: 'video',
+      url: normalized.toString(),
+      originalUrl,
+      isShortLink: true,
+      isPlaylist: false,
+      host,
+    };
+  }
+
+  const isVideoPath =
+    pathSegments.length >= 3 &&
+    pathSegments[1] === 'video' &&
+    /^\d{6,25}$/.test(pathSegments[2]);
+
+  if (!isVideoPath) {
+    return {
+      valid: false,
+      error:
+        'Lien TikTok incomplet. Veuillez envoyer le lien direct d’une vidéo TikTok (/@compte/video/... ou vm.tiktok.com/...).',
+    };
+  }
+
+  return {
+    valid: true,
+    platform: 'tiktok',
+    mediaCategory: 'video',
+    url: `https://www.tiktok.com/${pathSegments[0]}/video/${pathSegments[2]}`,
+    originalUrl,
+    isShortLink: false,
+    isPlaylist: false,
+    host: 'www.tiktok.com',
+  };
+}
+
+function validateInstagramUrl(
+  normalized: URL,
+  originalUrl: string,
+  host: string
+): TrackUrlValidationResult {
+  const pathSegments = normalized.pathname
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (host === 'instagr.am') {
+    if (pathSegments.length < 1) {
+      return { valid: false, error: 'Lien court instagr.am incomplet.' };
+    }
+    return {
+      valid: true,
+      platform: 'instagram',
+      mediaCategory: 'video',
+      url: normalized.toString(),
+      originalUrl,
+      isShortLink: true,
+      isPlaylist: false,
+      host,
+    };
+  }
+
+  const kind = pathSegments[0]?.toLowerCase();
+  const shortcode = pathSegments[1];
+  const validKinds = new Set(['reel', 'reels', 'p', 'tv', 'share']);
+
+  if (!kind || !validKinds.has(kind) || !shortcode) {
+    return {
+      valid: false,
+      error:
+        'Lien Instagram non reconnu. Envoyez le lien d’un Reel ou d’une vidéo Instagram (/reel/... ou /p/...).',
+    };
+  }
+
+  const normalizedKind = kind === 'reels' ? 'reel' : kind;
+
+  return {
+    valid: true,
+    platform: 'instagram',
+    mediaCategory: 'video',
+    url: `https://www.instagram.com/${normalizedKind}/${shortcode}/`,
+    originalUrl,
+    isShortLink: kind === 'share',
+    isPlaylist: false,
+    host: 'www.instagram.com',
+  };
+}
+
 function parseAndValidateInternal(
   rawInput: string,
-  allowPlaylists: boolean
+  allowPlaylists: boolean,
+  allowVideos: boolean
 ): TrackUrlValidationResult {
   const extracted = extractFirstUrlFromText(rawInput);
   if (!extracted) {
     return {
       valid: false,
-      error: 'Veuillez coller un lien SoundCloud ou Spotify valide.',
+      error:
+        'Veuillez coller un lien SoundCloud, Spotify, YouTube, Facebook, TikTok ou Instagram valide.',
     };
   }
 
@@ -216,14 +479,14 @@ function parseAndValidateInternal(
     return {
       valid: false,
       error:
-        'Format de lien invalide. Exemple : https://soundcloud.com/artiste/morceau ou https://open.spotify.com/track/...',
+        'Format de lien invalide. Collez une URL SoundCloud, Spotify, YouTube, Facebook, TikTok ou Instagram.',
     };
   }
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return {
       valid: false,
-      error: 'Seuls les liens HTTPS ou HTTP SoundCloud et Spotify sont acceptés.',
+      error: 'Seuls les liens HTTPS ou HTTP publics sont acceptés.',
     };
   }
 
@@ -235,17 +498,6 @@ function parseAndValidateInternal(
     };
   }
 
-  const isSoundCloud = ALLOWED_SOUNDCLOUD_HOSTS.has(host);
-  const isSpotify = ALLOWED_SPOTIFY_HOSTS.has(host);
-
-  if (!isSoundCloud && !isSpotify) {
-    return {
-      valid: false,
-      error:
-        'Ce lien ne pointe ni vers soundcloud.com ni vers open.spotify.com.',
-    };
-  }
-
   const normalized = new URL(parsed.toString());
   normalized.protocol = 'https:';
   normalized.hash = '';
@@ -253,8 +505,56 @@ function parseAndValidateInternal(
     normalized.searchParams.delete(param);
   }
 
-  if (isSpotify) {
+  if (ALLOWED_SPOTIFY_HOSTS.has(host)) {
     return validateSpotifyUrl(normalized, extracted, host, allowPlaylists);
+  }
+
+  if (ALLOWED_YOUTUBE_HOSTS.has(host)) {
+    if (!allowVideos) {
+      return {
+        valid: false,
+        error: 'Ce lien vidéo YouTube doit être traité via la route vidéo.',
+      };
+    }
+    return validateYouTubeUrl(normalized, extracted, host);
+  }
+
+  if (ALLOWED_FACEBOOK_HOSTS.has(host)) {
+    if (!allowVideos) {
+      return {
+        valid: false,
+        error: 'Ce lien vidéo Facebook doit être traité via la route vidéo.',
+      };
+    }
+    return validateFacebookUrl(normalized, extracted, host);
+  }
+
+  if (ALLOWED_TIKTOK_HOSTS.has(host)) {
+    if (!allowVideos) {
+      return {
+        valid: false,
+        error: 'Ce lien vidéo TikTok doit être traité via la route vidéo.',
+      };
+    }
+    return validateTikTokUrl(normalized, extracted, host);
+  }
+
+  if (ALLOWED_INSTAGRAM_HOSTS.has(host)) {
+    if (!allowVideos) {
+      return {
+        valid: false,
+        error: 'Ce lien vidéo Instagram doit être traité via la route vidéo.',
+      };
+    }
+    return validateInstagramUrl(normalized, extracted, host);
+  }
+
+  if (!ALLOWED_SOUNDCLOUD_HOSTS.has(host)) {
+    return {
+      valid: false,
+      error:
+        'Domaine non pris en charge. Plateformes acceptées : SoundCloud, Spotify, YouTube, Facebook, TikTok et Instagram.',
+    };
   }
 
   const pathSegments = normalized.pathname
@@ -274,6 +574,7 @@ function parseAndValidateInternal(
     return {
       valid: true,
       platform: 'soundcloud',
+      mediaCategory: 'audio',
       url: normalized.toString(),
       originalUrl: extracted,
       isShortLink: true,
@@ -316,6 +617,7 @@ function parseAndValidateInternal(
   return {
     valid: true,
     platform: 'soundcloud',
+    mediaCategory: 'audio',
     url: normalized.toString(),
     originalUrl: extracted,
     isShortLink: false,
@@ -327,18 +629,18 @@ function parseAndValidateInternal(
 export function parseAndValidateTrackUrl(
   rawInput: string
 ): TrackUrlValidationResult {
-  return parseAndValidateInternal(rawInput, false);
+  return parseAndValidateInternal(rawInput, false, false);
 }
 
 export function parseAndValidateMediaUrl(
   rawInput: string
 ): TrackUrlValidationResult {
-  return parseAndValidateInternal(rawInput, true);
+  return parseAndValidateInternal(rawInput, true, true);
 }
 
 export interface DetectedMediaHint {
   platform: SupportedPlatform;
-  kind: 'track' | 'playlist' | 'shortlink';
+  kind: 'track' | 'playlist' | 'video' | 'shortlink';
   label: string;
 }
 
@@ -348,6 +650,37 @@ export function describeDetectedMediaUrl(
   if (!rawInput.trim()) return null;
   const parsed = parseAndValidateMediaUrl(rawInput);
   if (!parsed.valid) return null;
+
+  if (parsed.mediaCategory === 'video') {
+    switch (parsed.platform) {
+      case 'youtube':
+        return {
+          platform: 'youtube',
+          kind: 'video',
+          label: parsed.url.includes('/shorts/')
+            ? 'YouTube Shorts détecté'
+            : 'Vidéo YouTube détectée',
+        };
+      case 'facebook':
+        return {
+          platform: 'facebook',
+          kind: 'video',
+          label: 'Vidéo Facebook détectée',
+        };
+      case 'tiktok':
+        return {
+          platform: 'tiktok',
+          kind: 'video',
+          label: 'Vidéo TikTok détectée',
+        };
+      case 'instagram':
+        return {
+          platform: 'instagram',
+          kind: 'video',
+          label: 'Vidéo / Reel Instagram détecté',
+        };
+    }
+  }
 
   if (parsed.isShortLink) {
     return {
@@ -416,7 +749,11 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} Mo`;
 }
 
-export function sanitizeDownloadFilename(artist: string, title: string): string {
+export function sanitizeDownloadFilename(
+  artist: string,
+  title: string,
+  ext: 'mp3' | 'mp4' = 'mp3'
+): string {
   const cleanPart = (value: string) =>
     value
       .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '')
@@ -424,11 +761,11 @@ export function sanitizeDownloadFilename(artist: string, title: string): string 
       .trim();
 
   const safeArtist = cleanPart(artist);
-  const safeTitle = cleanPart(title) || 'morceau';
+  const safeTitle = cleanPart(title) || (ext === 'mp4' ? 'video' : 'morceau');
 
   const base = safeArtist ? `${safeArtist} - ${safeTitle}` : safeTitle;
   const truncated = base.slice(0, 120).trim();
-  return `${truncated}.mp3`;
+  return `${truncated}.${ext}`;
 }
 
 export function sanitizeZipEntryFilename(

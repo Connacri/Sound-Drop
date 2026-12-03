@@ -32,13 +32,13 @@ const SETUP_STEPS = [
     number: '03.',
     title: 'Déployer sur Render en mode Webhook',
     description:
-      'Sur Render, créez un Blueprint (ou Web Service Docker) relié à votre dépôt GitHub et renseignez TELEGRAM_BOT_TOKEN dans les variables d’environnement. Render injecte automatiquement RENDER_EXTERNAL_URL, ce qui active le webhook /api/telegram/webhook.',
+      'Sur Render, créez un Blueprint (ou Web Service Docker) relié à votre dépôt GitHub et renseignez TELEGRAM_BOT_TOKEN dans les variables d’environnement. Render injecte automatiquement RENDER_EXTERNAL_URL, ce qui active le webhook /api/telegram/webhook. Optionnel : ajoutez YTDLP_COOKIES_B64 si YouTube ou Instagram demandent une vérification anti-bot depuis l’IP serveur.',
   },
   {
     number: '04.',
-    title: 'Envoyer un lien ou une playlist au bot',
+    title: 'Envoyer un lien audio, playlist ou vidéo au bot',
     description:
-      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien soundcloud.com (titre ou /sets/), open.spotify.com (track, playlist ou album) ou spotify.link. Le webhook réveille Render automatiquement et vous recevez les MP3.',
+      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien SoundCloud (titre ou /sets/), Spotify (track, playlist ou album), YouTube, Facebook, TikTok ou Instagram. Le bot détecte automatiquement le média et renvoie MP3 ou MP4.',
   },
 ];
 
@@ -175,7 +175,8 @@ export function BotConfigGuide({
             <span className="font-mono font-semibold">TELEGRAM_BOT_TOKEN</span>{' '}
             dans les Secrets de votre espace AI Studio puis redémarrez le
             serveur. En attendant, l’extracteur web et le simulateur Telegram
-            fonctionnent déjà avec de vrais liens SoundCloud et Spotify.
+            fonctionnent déjà avec de vrais liens SoundCloud, Spotify, YouTube,
+            Facebook, TikTok et Instagram.
           </div>
         )}
 
@@ -296,12 +297,29 @@ export function BotConfigGuide({
                 </td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-medium">Fichier &gt; 50 Mo</td>
+                <td className="py-3 pr-4 font-medium">
+                  Vidéo (YouTube, Facebook, TikTok &amp; Instagram)
+                </td>
                 <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
-                  DJ set long (&gt; 35 min)
+                  youtube.com · youtu.be · fb.watch · tiktok.com · instagram.com/reel
                 </td>
                 <td className="py-3 text-[#63605A]">
-                  Alerte Telegram sur la limite de 50 Mo (téléchargeable via le web).
+                  Sur Telegram : extrait la vidéo en MP4 (jusqu’à 49 Mo) et
+                  l’envoie directement dans le chat. Sur le web : lecteur vidéo +
+                  téléchargement MP4 ou audio seul MP3 (jusqu’à 60 Mo). Variable
+                  optionnelle <span className="font-mono">YTDLP_COOKIES_B64</span>{' '}
+                  supportée si YouTube/Instagram exigent une session depuis
+                  l’hébergeur.
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 pr-4 font-medium">Fichier &gt; 50 Mo</td>
+                <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
+                  DJ set long (&gt; 35 min) ou vidéo HD lourde
+                </td>
+                <td className="py-3 text-[#63605A]">
+                  Alerte Telegram sur la limite de 50 Mo (téléchargeable via le web
+                  jusqu’à 60 Mo).
                 </td>
               </tr>
             </tbody>

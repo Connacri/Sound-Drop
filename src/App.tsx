@@ -11,6 +11,7 @@ import type {
   ExtractionRecord,
   ResolvedPlaylist,
   ResolvedTrack,
+  ResolvedVideo,
   SimulatorChatItem,
 } from './types/bot.ts';
 
@@ -39,7 +40,7 @@ function createInitialSimulatorMessages(): SimulatorChatItem[] {
       id: 'welcome-1',
       sender: 'bot',
       kind: 'text',
-      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud (morceau ou playlist /sets/) ou Spotify (morceau, playlist ou album) pour recevoir les MP3.',
+      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud ou Spotify (morceau, playlist ou album) pour recevoir les MP3, ou un lien vidéo YouTube, Facebook, TikTok ou Instagram pour recevoir le MP4.',
       timestamp: currentTimeLabel(),
     },
   ];
@@ -54,6 +55,7 @@ export default function App() {
   const [resolvedTrack, setResolvedTrack] = useState<ResolvedTrack | null>(null);
   const [resolvedPlaylist, setResolvedPlaylist] =
     useState<ResolvedPlaylist | null>(null);
+  const [resolvedVideo, setResolvedVideo] = useState<ResolvedVideo | null>(null);
   const [isResolving, setIsResolving] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
 
@@ -104,39 +106,52 @@ export default function App() {
           body: JSON.stringify({ url: cleanUrl }),
         });
         const data = (await res.json()) as {
-          kind?: 'track' | 'playlist';
+          kind?: 'track' | 'playlist' | 'video';
           track?: ResolvedTrack;
           playlist?: ResolvedPlaylist;
+          video?: ResolvedVideo;
           error?: string;
         };
 
         if (!res.ok) {
           setResolvedTrack(null);
           setResolvedPlaylist(null);
+          setResolvedVideo(null);
           setResolveError(
             data.error || 'Impossible de récupérer ce lien.'
           );
           return;
         }
 
+        if (data.kind === 'video' && data.video) {
+          setResolvedTrack(null);
+          setResolvedPlaylist(null);
+          setResolvedVideo(data.video);
+          return;
+        }
+
         if (data.kind === 'playlist' && data.playlist) {
           setResolvedTrack(null);
+          setResolvedVideo(null);
           setResolvedPlaylist(data.playlist);
           return;
         }
 
         if (data.track) {
           setResolvedPlaylist(null);
+          setResolvedVideo(null);
           setResolvedTrack(data.track);
           return;
         }
 
         setResolvedTrack(null);
         setResolvedPlaylist(null);
+        setResolvedVideo(null);
         setResolveError(data.error || 'Impossible de récupérer ce lien.');
       } catch {
         setResolvedTrack(null);
         setResolvedPlaylist(null);
+        setResolvedVideo(null);
         setResolveError(
           'Erreur réseau lors de la connexion au serveur.'
         );
@@ -166,10 +181,11 @@ export default function App() {
           body: JSON.stringify({ text }),
         });
         const data = (await res.json()) as {
-          kind?: 'text' | 'audio' | 'playlist' | 'error';
+          kind?: 'text' | 'audio' | 'playlist' | 'video' | 'error';
           replyText?: string;
           track?: ResolvedTrack;
           playlist?: ResolvedPlaylist;
+          video?: ResolvedVideo;
           error?: string;
         };
 
@@ -183,6 +199,7 @@ export default function App() {
             'Une erreur est survenue lors du traitement.',
           track: data.track,
           playlist: data.playlist,
+          video: data.video,
           timestamp: currentTimeLabel(),
         };
         setSimMessages((prev) => [...prev, botMsg]);
@@ -255,6 +272,7 @@ export default function App() {
               onUrlInputChange={setUrlInput}
               resolvedTrack={resolvedTrack}
               resolvedPlaylist={resolvedPlaylist}
+              resolvedVideo={resolvedVideo}
               onTrackResolved={setResolvedTrack}
               botStatus={botStatus}
               onDownloadTriggered={() => void fetchHistory()}
@@ -298,7 +316,7 @@ export default function App() {
       <footer className="mt-12 border-t border-[#E6E4DF] bg-white">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-[#63605A] sm:px-6">
           <span>
-            SoundDrop Bot — Extracteur SoundCloud &amp; Spotify + Bot Telegram
+            SoundDrop Bot — Extracteur Audio &amp; Vidéo + Bot Telegram
           </span>
           <span>
             Utilisation personnelle uniquement, dans le respect des droits

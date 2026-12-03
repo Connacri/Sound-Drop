@@ -1,5 +1,5 @@
 import { parseAndValidateTrackUrl } from '../src/lib/soundcloudUrl.ts';
-import type { ResolvedPlaylist } from '../src/types/bot.ts';
+import type { ResolvedPlaylist, ResolvedVideo } from '../src/types/bot.ts';
 import {
   resolveCanonicalMediaUrl,
   resolvePlaylistAnyPlatform,
@@ -11,10 +11,12 @@ import {
   type ResolvedTrackMetadata,
 } from './soundcloud.ts';
 import { resolveSpotifyToSoundCloud } from './spotify.ts';
+import { resolveVideoMetadata } from './videoService.ts';
 
 export type ResolvedMediaResult =
   | { kind: 'track'; track: ResolvedTrackMetadata }
-  | { kind: 'playlist'; playlist: ResolvedPlaylist };
+  | { kind: 'playlist'; playlist: ResolvedPlaylist }
+  | { kind: 'video'; video: ResolvedVideo };
 
 export async function resolveTrackAnyPlatform(
   rawInput: string
@@ -47,6 +49,10 @@ export async function resolveMediaAnyPlatform(
   rawInput: string
 ): Promise<ResolvedMediaResult> {
   const canonical = await resolveCanonicalMediaUrl(rawInput);
+  if (canonical.mediaCategory === 'video') {
+    const video = await resolveVideoMetadata(canonical.url);
+    return { kind: 'video', video };
+  }
   if (canonical.isPlaylist) {
     const playlist = await resolvePlaylistAnyPlatform(canonical.url);
     return { kind: 'playlist', playlist };

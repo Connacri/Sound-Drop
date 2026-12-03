@@ -1,6 +1,10 @@
 import { AlertCircle, CheckCircle2, Download, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { formatBytes, formatDurationMs } from '../lib/soundcloudUrl.ts';
+import {
+  describeDetectedMediaUrl,
+  formatBytes,
+  formatDurationMs,
+} from '../lib/soundcloudUrl.ts';
 import type { ExtractionRecord } from '../types/bot.ts';
 
 interface ExtractionHistoryProps {
@@ -79,7 +83,7 @@ export function ExtractionHistory({
             Journal des extractions
           </h2>
           <p className="mt-0.5 text-xs text-[#63605A]">
-            Suivi en temps réel des morceaux demandés via l’interface web, le
+            Suivi en temps réel des médias demandés via l’interface web, le
             simulateur et le bot Telegram.
           </p>
         </div>
@@ -157,7 +161,7 @@ export function ExtractionHistory({
           <table className="w-full border-collapse text-left text-sm">
             <thead>
               <tr className="border-b border-[#E6E4DF] text-xs font-semibold text-[#63605A]">
-                <th className="py-2.5 pr-4">Morceau</th>
+                <th className="py-2.5 pr-4">Média</th>
                 <th className="py-2.5 pr-4">Source</th>
                 <th className="py-2.5 pr-4">Statut</th>
                 <th className="py-2.5 pr-4 text-right">Durée</th>
@@ -212,19 +216,28 @@ export function ExtractionHistory({
                     {formatTime(item.createdAt)}
                   </td>
                   <td className="py-3 text-right">
-                    {item.status === 'success' ? (
-                      <a
-                        href={`/api/soundcloud/download?url=${encodeURIComponent(
-                          item.url
-                        )}`}
-                        download
-                        aria-label={`Télécharger ${item.title} en MP3`}
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#D43E00] whitespace-nowrap hover:underline"
-                      >
-                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>MP3</span>
-                      </a>
-                    ) : (
+                    {item.status === 'success' ? (() => {
+                      const hint = describeDetectedMediaUrl(item.url);
+                      const isVideo = hint?.kind === 'video';
+                      const isPlaylist = hint?.kind === 'playlist';
+                      const href = isVideo
+                        ? `/api/video/download?url=${encodeURIComponent(item.url)}`
+                        : isPlaylist
+                          ? `/api/playlist/download?url=${encodeURIComponent(item.url)}`
+                          : `/api/soundcloud/download?url=${encodeURIComponent(item.url)}`;
+                      const formatLabel = isVideo ? 'MP4' : isPlaylist ? 'ZIP' : 'MP3';
+                      return (
+                        <a
+                          href={href}
+                          download
+                          aria-label={`Télécharger ${item.title} en ${formatLabel}`}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-[#D43E00] whitespace-nowrap hover:underline"
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{formatLabel}</span>
+                        </a>
+                      );
+                    })() : (
                       <span className="text-xs text-[#8A867E]">—</span>
                     )}
                   </td>

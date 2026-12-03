@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  isVideoPlatform,
   parseAndValidateMediaUrl,
   parseAndValidateTrackUrl,
   sanitizeArchiveName,
@@ -20,6 +21,11 @@ import {
   downloadTrackMp3AnyPlatform,
   resolveMediaAnyPlatform,
 } from './server/trackService.ts';
+import {
+  formatVideoTelegramCaption,
+  getVideoPlatformLabel,
+} from './server/videoMeta.ts';
+import { downloadVideoMedia } from './server/videoService.ts';
 import {
   getBotStatus,
   getHelpMessage,
@@ -92,6 +98,15 @@ async function createApp() {
 
     try {
       const resolved = await resolveMediaAnyPlatform(validation.url);
+      if (resolved.kind === 'video') {
+        res.json({
+          kind: 'video',
+          video: resolved.video,
+          telegramCaption: formatVideoTelegramCaption(resolved.video),
+        });
+        return;
+      }
+
       if (resolved.kind === 'playlist') {
         res.json({
           kind: 'playlist',
@@ -162,6 +177,99 @@ async function createApp() {
           url: validation.url,
           title: 'Échec d’extraction',
           artist: validation.platform === 'spotify' ? 'Spotify' : 'SoundCloud',
+          durationMs: 0,
+          sizeBytes: null,
+          artworkUrl: null,
+          errorMessage: message,
+        });
+      }
+
+      res.status(422).json({ error: message });
+    }
+  });
+
+  app.get('/api/video/download', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const inline = req.query.inline === '1';
+    const audioOnly = req.query.audio === '1';
+
+    const validation = parseAndValidateMediaUrl(rawUrl);
+    if (!validation.valid || validation.mediaCategory !== 'video') {
+      res.status(400).json({
+        error: validation.valid
+          ? 'Ce lien ne correspond pas à une vidéo prise en charge.'
+          : validation.error,
+      });
+      return;
+    }
+
+    try {
+      const result = await downloadVideoMedia(validation.url, { audioOnly });
+
+      if (!inline) {
+        addExtractionRecord({
+          source: 'web',
+          status: 'success',
+          url: result.video.permalinkUrl || validation.url,
+          title: `${result.video.title} (${getVideoPlatformLabel(result.video.platform)})`,
+          artist: result.video.uploader,
+          durationMs: result.video.durationMs,
+          sizeBytes: result.sizeBytes,
+          artworkUrl: result.video.thumbnailUrl,
+          errorMessage: null,
+        });
+      }
+
+      res.setHeader('Content-Type', result.mimeType);
+      res.setHeader(
+        'Content-Disposition',
+        buildContentDisposition(result.filename, inline)
+      );
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'no-store');
+
+      const rangeHeader = req.headers.range;
+      if (inline && rangeHeader && rangeHeader.startsWith('bytes=')) {
+        const [startRaw, endRaw] = rangeHeader.replace('bytes=', '').split('-');
+        const start = startRaw ? Number.parseInt(startRaw, 10) : 0;
+        const end = endRaw
+          ? Math.min(Number.parseInt(endRaw, 10), result.sizeBytes - 1)
+          : result.sizeBytes - 1;
+
+        if (
+          Number.isInteger(start) &&
+          Number.isInteger(end) &&
+          start >= 0 &&
+          start <= end &&
+          end < result.sizeBytes
+        ) {
+          const chunk = result.buffer.subarray(start, end + 1);
+          res.status(206);
+          res.setHeader(
+            'Content-Range',
+            `bytes ${start}-${end}/${result.sizeBytes}`
+          );
+          res.setHeader('Content-Length', String(chunk.byteLength));
+          res.send(chunk);
+          return;
+        }
+      }
+
+      res.setHeader('Content-Length', String(result.sizeBytes));
+      res.send(result.buffer);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Erreur lors du téléchargement de la vidéo.';
+
+      if (!inline) {
+        addExtractionRecord({
+          source: 'web',
+          status: 'error',
+          url: validation.url,
+          title: 'Échec vidéo',
+          artist: validation.platform.toUpperCase(),
           durationMs: 0,
           sizeBytes: null,
           artworkUrl: null,
@@ -366,6 +474,28 @@ async function createApp() {
     try {
       const resolved = await resolveMediaAnyPlatform(validation.url);
 
+      if (resolved.kind === 'video') {
+        const video = resolved.video;
+        addExtractionRecord({
+          source: 'simulateur',
+          status: 'success',
+          url: video.permalinkUrl || validation.url,
+          title: `${video.title} (${getVideoPlatformLabel(video.platform)})`,
+          artist: video.uploader,
+          durationMs: video.durationMs,
+          sizeBytes: video.filesizeApproxBytes,
+          artworkUrl: video.thumbnailUrl,
+          errorMessage: null,
+        });
+
+        res.json({
+          kind: 'video',
+          replyText: formatVideoTelegramCaption(video),
+          video,
+        });
+        return;
+      }
+
       if (resolved.kind === 'playlist') {
         const pl = resolved.playlist;
         const downloadableCount = pl.tracks.filter((t) => t.downloadable).length;
@@ -419,7 +549,11 @@ async function createApp() {
         status: 'error',
         url: validation.url,
         title: 'Échec dans le simulateur',
-        artist: validation.platform === 'spotify' ? 'Spotify' : 'SoundCloud',
+        artist: isVideoPlatform(validation.platform)
+          ? getVideoPlatformLabel(validation.platform)
+          : validation.platform === 'spotify'
+            ? 'Spotify'
+            : 'SoundCloud',
         durationMs: 0,
         sizeBytes: null,
         artworkUrl: null,

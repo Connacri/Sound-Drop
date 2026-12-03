@@ -31,7 +31,7 @@ export async function resolveCanonicalMediaUrl(
     throw new Error(initial.error);
   }
 
-  if (!initial.isShortLink) {
+  if (!initial.isShortLink || initial.mediaCategory === 'video') {
     return initial;
   }
 
