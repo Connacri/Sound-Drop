@@ -13,4 +13,11 @@ services:
         generateValue: true
       - key: YTDLP_COOKIES_B64
         sync: false
-
+      - key: FORCE_SUB_GROUP_ID
+        sync: false
+      - key: FORCE_SUB_GROUP_URL
+        sync: false
+      - key: FORCE_SUB_CHANNEL_ID
+        sync: false
+      - key: FORCE_SUB_CHANNEL_URL
+        sync: false

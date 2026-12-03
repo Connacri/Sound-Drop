@@ -20,6 +20,14 @@ import {
 } from './videoMeta.ts';
 import { downloadVideoMedia } from './videoService.ts';
 import {
+  buildForceSubscribePrompt,
+  FORCE_SUB_VERIFY_CALLBACK,
+  ForceSubscribeService,
+  parseForceSubscribeConfig,
+  type ChatInviteUrlFetcher,
+  type ChatMemberFetcher,
+} from './forceSubscribe.ts';
+import {
   deriveWebhookSecret,
   isValidWebhookSecretHeader,
   resolveWebhookBaseUrl,
@@ -38,6 +46,11 @@ export interface TelegramBotStatus {
   startedAt: string | null;
   lastError: string | null;
   processedCount: number;
+  forceSubscribe: {
+    enabled: boolean;
+    groupConfigured: boolean;
+    channelConfigured: boolean;
+  };
 }
 
 let botInstance: Bot | null = null;
@@ -53,6 +66,7 @@ let botLastError: string | null = null;
 let botProcessedCount = 0;
 
 const updateDeduplicator = new UpdateDeduplicator(300);
+const forceSubscribeService = new ForceSubscribeService({ ttlMs: 15_000 });
 
 function sanitizeErrorForLogs(err: unknown, token?: string): string {
   const raw = err instanceof Error ? err.message : String(err);
@@ -88,6 +102,7 @@ export function getHelpMessage(): string {
 export function getBotStatus(): TelegramBotStatus {
   const configured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
   const webhookBase = resolveWebhookBaseUrl(process.env);
+  const fsConfig = parseForceSubscribeConfig(process.env);
   return {
     configured,
     running: botRunning,
@@ -98,10 +113,128 @@ export function getBotStatus(): TelegramBotStatus {
     startedAt: botStartedAt,
     lastError: botLastError,
     processedCount: botProcessedCount,
+    forceSubscribe: {
+      enabled: fsConfig.enabled,
+      groupConfigured: Boolean(fsConfig.group),
+      channelConfigured: Boolean(fsConfig.channel),
+    },
   };
 }
 
 function registerHandlers(bot: Bot, token: string): void {
+  const makeFetcher = (): ChatMemberFetcher => async (chatId, userId) => {
+    const member = await bot.api.getChatMember(chatId, userId);
+    return {
+      status: member.status,
+      is_member: 'is_member' in member ? Boolean(member.is_member) : undefined,
+    };
+  };
+
+  const makeInviteFetcher = (): ChatInviteUrlFetcher => async (chatId) => {
+    try {
+      const chat = await bot.api.getChat(chatId);
+      if ('invite_link' in chat && typeof chat.invite_link === 'string') {
+        return chat.invite_link;
+      }
+      if ('username' in chat && typeof chat.username === 'string') {
+        return `https://t.me/${chat.username}`;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Centralized Force Subscribe protection middleware (commands, links, callbacks)
+  bot.use(async (ctx, next) => {
+    const config = parseForceSubscribeConfig(process.env);
+    if (!config.enabled) {
+      await next();
+      return;
+    }
+
+    const userId = ctx.from?.id;
+    if (!userId) {
+      await next();
+      return;
+    }
+
+    const fetcher = makeFetcher();
+    const inviteFetcher = makeInviteFetcher();
+    const isVerifyCallback =
+      ctx.callbackQuery?.data === FORCE_SUB_VERIFY_CALLBACK;
+
+    const checkResult = await forceSubscribeService.checkUserSubscription(
+      config,
+      fetcher,
+      userId,
+      { bypassCache: isVerifyCallback }
+    );
+
+    if (isVerifyCallback) {
+      if (checkResult.allowed) {
+        await ctx
+          .answerCallbackQuery({
+            text: 'Abonnement confirmé ! Vous pouvez utiliser le Downloader.',
+          })
+          .catch(() => {});
+
+        const unlockedText = `✅ Abonnement confirmé !\n\n${getWelcomeMessage()}`;
+        try {
+          await ctx.editMessageText(unlockedText);
+        } catch {
+          await ctx.reply(unlockedText);
+        }
+        return;
+      }
+
+      await ctx
+        .answerCallbackQuery({
+          text: 'Abonnement incomplet : rejoignez bien les canaux requis puis réessayez.',
+          show_alert: true,
+        })
+        .catch(() => {});
+
+      const prompt = await buildForceSubscribePrompt(
+        config,
+        checkResult,
+        forceSubscribeService,
+        inviteFetcher,
+        { showStatusBreakdown: true }
+      );
+      try {
+        await ctx.editMessageText(prompt.text, {
+          reply_markup: prompt.reply_markup,
+        });
+      } catch {
+        // Ignore "message is not modified" when user clicks twice without joining
+      }
+      return;
+    }
+
+    if (!checkResult.allowed) {
+      if (ctx.callbackQuery) {
+        await ctx
+          .answerCallbackQuery({
+            text: 'Abonnement requis pour utiliser le bot.',
+            show_alert: true,
+          })
+          .catch(() => {});
+      }
+
+      const prompt = await buildForceSubscribePrompt(
+        config,
+        checkResult,
+        forceSubscribeService,
+        inviteFetcher
+      );
+      await ctx.reply(prompt.text, { reply_markup: prompt.reply_markup });
+      return;
+    }
+
+    await next();
+  });
+
   bot.command('start', async (ctx) => {
     await ctx.reply(getWelcomeMessage());
   });
@@ -137,10 +270,37 @@ function registerHandlers(bot: Bot, token: string): void {
             : 'Extraction du morceau en cours...'
     );
 
+    const verifyBeforeDownload = async (): Promise<boolean> => {
+      const config = parseForceSubscribeConfig(process.env);
+      if (!config.enabled || !ctx.from?.id) return true;
+      const check = await forceSubscribeService.checkUserSubscription(
+        config,
+        makeFetcher(),
+        ctx.from.id
+      );
+      if (check.allowed) return true;
+
+      const prompt = await buildForceSubscribePrompt(
+        config,
+        check,
+        forceSubscribeService,
+        makeInviteFetcher()
+      );
+      await ctx.api
+        .editMessageText(ctx.chat.id, statusMsg.message_id, prompt.text, {
+          reply_markup: prompt.reply_markup,
+        })
+        .catch(async () => {
+          await ctx.reply(prompt.text, { reply_markup: prompt.reply_markup });
+        });
+      return false;
+    };
+
     try {
       const canonical = await resolveCanonicalMediaUrl(validation.url);
 
       if (canonical.mediaCategory === 'video') {
+        if (!(await verifyBeforeDownload())) return;
         await ctx.replyWithChatAction('upload_video');
         const vidResult = await downloadVideoMedia(canonical.url, {
           telegramTarget: true,
@@ -199,6 +359,7 @@ function registerHandlers(bot: Bot, token: string): void {
       }
 
       if (canonical.isPlaylist) {
+        if (!(await verifyBeforeDownload())) return;
         const playlist = await resolvePlaylistAnyPlatform(canonical.url);
         const downloadableTracks = playlist.tracks.filter((t) => t.downloadable);
         const skippedPre = playlist.tracks.filter((t) => !t.downloadable);
@@ -234,6 +395,9 @@ function registerHandlers(bot: Bot, token: string): void {
         );
 
         for (const item of batch) {
+          if (!(await verifyBeforeDownload())) {
+            return;
+          }
           try {
             await ctx.replyWithChatAction('upload_document');
             const result = await downloadTrackMp3AnyPlatform(item.permalinkUrl);
@@ -302,6 +466,7 @@ function registerHandlers(bot: Bot, token: string): void {
         return;
       }
 
+      if (!(await verifyBeforeDownload())) return;
       await ctx.replyWithChatAction('upload_document');
       const result = await downloadTrackMp3AnyPlatform(canonical.url);
 
@@ -426,7 +591,7 @@ export async function startTelegramBot(): Promise<TelegramBotStatus> {
       );
       await bot.api.setWebhook(endpoint, {
         secret_token: secret,
-        allowed_updates: ['message'],
+        allowed_updates: ['message', 'callback_query'],
       });
       botMode = 'webhook';
       botWebhookUrl = endpoint;
@@ -448,6 +613,7 @@ export async function startTelegramBot(): Promise<TelegramBotStatus> {
     void bot
       .start({
         drop_pending_updates: true,
+        allowed_updates: ['message', 'callback_query'],
         onStart: () => {
           botRunning = true;
         },

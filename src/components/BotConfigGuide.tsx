@@ -36,6 +36,12 @@ const SETUP_STEPS = [
   },
   {
     number: '04.',
+    title: 'Activer Force Subscribe (optionnel)',
+    description:
+      'Ajoutez le bot comme administrateur de votre groupe et de votre chaîne Telegram, puis renseignez FORCE_SUB_GROUP_ID, FORCE_SUB_GROUP_URL, FORCE_SUB_CHANNEL_ID et FORCE_SUB_CHANNEL_URL sur Render. Le bot vérifiera les deux abonnements via getChatMember avant chaque téléchargement.',
+  },
+  {
+    number: '05.',
     title: 'Envoyer un lien audio, playlist ou vidéo au bot',
     description:
       'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien SoundCloud (titre ou /sets/), Spotify (track, playlist ou album), YouTube, Facebook, TikTok, Instagram ou tout autre site contenant une vidéo publique. Le bot détecte automatiquement le média et renvoie MP3 ou MP4.',
@@ -168,6 +174,36 @@ export function BotConfigGuide({
             </dd>
           </div>
         </dl>
+
+        <div className="mt-6 border-t border-[#E6E4DF] pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-medium text-[#63605A]">
+                Protection Force Subscribe (Groupe + Chaîne)
+              </p>
+              <p className="mt-0.5 text-xs text-[#63605A]">
+                {botStatus.forceSubscribe?.enabled
+                  ? `Actif (${[
+                      botStatus.forceSubscribe.groupConfigured ? 'Groupe' : null,
+                      botStatus.forceSubscribe.channelConfigured ? 'Chaîne' : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' + ')}) — vérifié avant chaque téléchargement`
+                  : 'Désactivé — ajoutez FORCE_SUB_GROUP_ID et FORCE_SUB_CHANNEL_ID côté serveur pour l’activer'}
+              </p>
+            </div>
+            {botStatus.forceSubscribe?.enabled ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15803D]">
+                <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                <span>Protégé</span>
+              </span>
+            ) : (
+              <span className="text-xs font-medium text-[#63605A]">
+                Optionnel
+              </span>
+            )}
+          </div>
+        </div>
 
         {!botStatus.configured && (
           <div className="mt-6 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] p-4 text-sm text-[#92400E]">

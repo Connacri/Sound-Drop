@@ -10,6 +10,11 @@ export interface BotStatus {
   startedAt: string | null;
   lastError: string | null;
   processedCount: number;
+  forceSubscribe?: {
+    enabled: boolean;
+    groupConfigured: boolean;
+    channelConfigured: boolean;
+  };
 }
 
 export interface ResolvedTrack {
