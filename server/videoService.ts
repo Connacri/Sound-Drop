@@ -30,6 +30,7 @@ const MAX_CACHEABLE_VIDEO_BYTES = 50 * 1024 * 1024;
 const YTDLP_DOWNLOAD_URL =
   'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
 const RUNTIME_YTDLP_PATH = path.join(os.tmpdir(), 'sounddrop-bin', 'yt-dlp');
+const YTDLP_STALE_AGE_MS = 24 * 60 * 60 * 1000;
 
 let resolvedYtDlpBinPromise: Promise<string> | null = null;
 const downloadCache = new Map<
@@ -49,47 +50,88 @@ async function fileExistsExecutable(filePath: string): Promise<boolean> {
   }
 }
 
+async function isFileFresh(filePath: string, maxAgeMs: number): Promise<boolean> {
+  try {
+    const stat = await fs.stat(filePath);
+    return Date.now() - stat.mtimeMs < maxAgeMs;
+  } catch {
+    return false;
+  }
+}
+
+async function downloadLatestYtDlpToRuntime(): Promise<string> {
+  const dir = path.dirname(RUNTIME_YTDLP_PATH);
+  await fs.mkdir(dir, { recursive: true });
+  const res = await fetch(YTDLP_DOWNLOAD_URL, {
+    signal: AbortSignal.timeout(30000),
+  });
+  if (!res.ok) {
+    throw new Error(
+      "Impossible d'initialiser l'extracteur vidéo yt-dlp sur ce serveur."
+    );
+  }
+  const bytes = Buffer.from(await res.arrayBuffer());
+  const tmpFile = `${RUNTIME_YTDLP_PATH}.${process.pid}.${Date.now()}.tmp`;
+  await fs.writeFile(tmpFile, bytes, { mode: 0o755 });
+  await fs.chmod(tmpFile, 0o755);
+  await fs.rename(tmpFile, RUNTIME_YTDLP_PATH);
+  return RUNTIME_YTDLP_PATH;
+}
+
 export async function ensureYtDlpBinary(): Promise<string> {
   if (resolvedYtDlpBinPromise) {
     return resolvedYtDlpBinPromise;
   }
 
   resolvedYtDlpBinPromise = (async () => {
-    const candidates = [
-      process.env.YTDLP_PATH?.trim(),
+    const explicitPath = process.env.YTDLP_PATH?.trim();
+    if (explicitPath && (await fileExistsExecutable(explicitPath))) {
+      return explicitPath;
+    }
+
+    if (
+      (await fileExistsExecutable(RUNTIME_YTDLP_PATH)) &&
+      (await isFileFresh(RUNTIME_YTDLP_PATH, YTDLP_STALE_AGE_MS))
+    ) {
+      return RUNTIME_YTDLP_PATH;
+    }
+
+    const systemCandidates = [
       '/usr/local/bin/yt-dlp',
       '/usr/bin/yt-dlp',
       '/tmp/ytdlp-test/yt-dlp',
-      RUNTIME_YTDLP_PATH,
-    ].filter((c): c is string => Boolean(c));
+    ];
 
-    for (const candidate of candidates) {
+    for (const candidate of systemCandidates) {
+      if (
+        (await fileExistsExecutable(candidate)) &&
+        (await isFileFresh(candidate, YTDLP_STALE_AGE_MS))
+      ) {
+        return candidate;
+      }
+    }
+
+    // Try refreshing from official yt-dlp GitHub release when missing or stale (> 24h)
+    try {
+      return await downloadLatestYtDlpToRuntime();
+    } catch {
+      // Fallback to any existing system binary or PATH if offline/rate-limited
+    }
+
+    for (const candidate of [...systemCandidates, RUNTIME_YTDLP_PATH]) {
       if (await fileExistsExecutable(candidate)) {
         return candidate;
       }
     }
 
-    // Try system PATH directly
     try {
       await execFileAsync('yt-dlp', ['--version'], { timeout: 5000 });
       return 'yt-dlp';
     } catch {
-      // Download official standalone zipapp once into tmpdir
-    }
-
-    await fs.mkdir(path.dirname(RUNTIME_YTDLP_PATH), { recursive: true });
-    const res = await fetch(YTDLP_DOWNLOAD_URL, {
-      signal: AbortSignal.timeout(30000),
-    });
-    if (!res.ok) {
       throw new Error(
         "Impossible d'initialiser l'extracteur vidéo yt-dlp sur ce serveur."
       );
     }
-    const bytes = Buffer.from(await res.arrayBuffer());
-    await fs.writeFile(RUNTIME_YTDLP_PATH, bytes, { mode: 0o755 });
-    await fs.chmod(RUNTIME_YTDLP_PATH, 0o755);
-    return RUNTIME_YTDLP_PATH;
   })();
 
   try {
@@ -98,6 +140,23 @@ export async function ensureYtDlpBinary(): Promise<string> {
     resolvedYtDlpBinPromise = null;
     throw err;
   }
+}
+
+export function buildYtDlpBaseArgs(cookiePath: string | null): string[] {
+  return [
+    '--no-config',
+    '--no-warnings',
+    '--no-playlist',
+    '--socket-timeout',
+    '15',
+    '--retries',
+    '3',
+    '--js-runtimes',
+    `node:${process.execPath}`,
+    '--remote-components',
+    'ejs:github',
+    ...(cookiePath ? ['--cookies', cookiePath] : []),
+  ];
 }
 
 export function decodeCookiesBase64(raw?: string): Buffer | null {
@@ -258,13 +317,9 @@ export async function resolveVideoMetadata(
       const cookiePath = await prepareOptionalCookies(tmpDir);
       const cookiesInUse = Boolean(cookiePath);
       const args = [
+        ...buildYtDlpBaseArgs(cookiePath),
         '--dump-single-json',
-        '--no-warnings',
-        '--no-playlist',
         '--skip-download',
-        '--js-runtimes',
-        `node:${process.execPath}`,
-        ...(cookiePath ? ['--cookies', cookiePath] : []),
         '--',
         targetUrl,
       ];
@@ -282,11 +337,13 @@ export async function resolveVideoMetadata(
           break;
         } catch (err) {
           const errText = extractStderrMessage(err);
-          if (
-            attempt < 2 &&
+          const isTransientTikTok =
             platform === 'tiktok' &&
-            errText.includes('Unexpected response')
-          ) {
+            !errText.includes('203009') &&
+            !errText.toLowerCase().includes('short drama') &&
+            (errText.includes('Unexpected response') ||
+              errText.includes('Unable to extract webpage video data'));
+          if (attempt < 2 && isTransientTikTok) {
             await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
             continue;
           }
@@ -408,11 +465,8 @@ export async function downloadVideoMedia(
         : 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
 
       const args = [
-        '--no-warnings',
-        '--no-playlist',
+        ...buildYtDlpBaseArgs(cookiePath),
         '--no-exec',
-        '--js-runtimes',
-        `node:${process.execPath}`,
         ...(EXPLICIT_FFMPEG_BIN ? ['--ffmpeg-location', EXPLICIT_FFMPEG_BIN] : []),
         '-f',
         formatSelector,
@@ -420,7 +474,6 @@ export async function downloadVideoMedia(
           ? ['-x', '--audio-format', 'mp3', '--audio-quality', '192K']
           : ['--merge-output-format', 'mp4']),
         '--print-json',
-        ...(cookiePath ? ['--cookies', cookiePath] : []),
         '-o',
         outputTemplate,
         '--',
@@ -437,11 +490,13 @@ export async function downloadVideoMedia(
           break;
         } catch (err) {
           const errText = extractStderrMessage(err);
-          if (
-            attempt < 2 &&
+          const isTransientTikTok =
             platform === 'tiktok' &&
-            errText.includes('Unexpected response')
-          ) {
+            !errText.includes('203009') &&
+            !errText.toLowerCase().includes('short drama') &&
+            (errText.includes('Unexpected response') ||
+              errText.includes('Unable to extract webpage video data'));
+          if (attempt < 2 && isTransientTikTok) {
             await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
             continue;
           }

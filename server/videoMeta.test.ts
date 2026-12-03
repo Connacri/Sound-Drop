@@ -10,7 +10,7 @@ import {
   MSG_PROTECTED_COOKIES_FAILED,
   parseYtDlpVideoJson,
 } from './videoMeta.ts';
-import { decodeCookiesBase64 } from './videoService.ts';
+import { buildYtDlpBaseArgs, decodeCookiesBase64 } from './videoService.ts';
 
 test('isAllowedVideoThumbnailUrl allows official HTTPS video CDNs and blocks untrusted hosts', () => {
   assert.equal(
@@ -120,6 +120,20 @@ test('decodeCookiesBase64 validates base64 strictly and rejects malformed values
   assert.equal(decodeCookiesBase64('not-valid-base64!!!'), null);
   assert.equal(decodeCookiesBase64('YWJj')?.toString('utf8'), 'abc');
   assert.equal(decodeCookiesBase64('   \n  '), null);
+});
+
+test('buildYtDlpBaseArgs sets official yt-dlp flags without requiring cookies', () => {
+  const withoutCookies = buildYtDlpBaseArgs(null);
+  assert.ok(withoutCookies.includes('--no-config'));
+  assert.ok(withoutCookies.includes('--remote-components'));
+  assert.ok(withoutCookies.includes('ejs:github'));
+  assert.ok(withoutCookies.includes('--js-runtimes'));
+  assert.ok(!withoutCookies.includes('--cookies'));
+
+  const withCookies = buildYtDlpBaseArgs('/tmp/cookies.txt');
+  const idx = withCookies.indexOf('--cookies');
+  assert.ok(idx !== -1);
+  assert.equal(withCookies[idx + 1], '/tmp/cookies.txt');
 });
 
 test('formatVideoTelegramCaption builds concise French video caption', () => {
