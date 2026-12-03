@@ -11,6 +11,7 @@ import type {
 } from '../src/types/bot.ts';
 import {
   classifyYtDlpError,
+  DownloadFailure,
   isAllowedVideoThumbnailUrl,
 } from './videoMeta.ts';
 
@@ -691,8 +692,10 @@ export async function resolveTikTokSeriesForUrl(
       workingUrl
     );
     if (!series) {
-      throw new Error(
-        'Impossible de lire cette collection TikTok (privée ou protégée).'
+      throw new DownloadFailure(
+        'unavailable',
+        'Impossible de lire cette collection TikTok (privée ou protégée).',
+        `Collection TikTok inaccessible: ${directSeriesId}`
       );
     }
     return {
@@ -705,8 +708,10 @@ export async function resolveTikTokSeriesForUrl(
   if (resourceType === 'shortdrama' && directSeriesId) {
     const series = await fetchTikTokDramaSeries(directSeriesId, null, handle);
     if (!series) {
-      throw new Error(
-        'Impossible de lire les épisodes de ce Short Drama TikTok.'
+      throw new DownloadFailure(
+        'protected',
+        'Impossible de lire les épisodes de ce Short Drama TikTok.',
+        `Short Drama inaccessible: ${directSeriesId}`
       );
     }
     return {

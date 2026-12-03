@@ -1350,7 +1350,11 @@ function registerHandlers(bot: Bot, token: string): void {
             messageId,
             `Impossible de télécharger cet épisode : ${message}`
           )
-          .catch(() => {});
+          .catch(async () => {
+            await ctx.reply(`Impossible de télécharger cet épisode : ${message}`);
+          });
+      } else {
+        await ctx.reply(`Impossible de télécharger cet épisode : ${message}`);
       }
     }
   });

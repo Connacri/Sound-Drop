@@ -14,6 +14,9 @@ const ALLOWED_VIDEO_THUMBNAIL_SUFFIXES = [
   '.tiktokcdn.com',
   '.tiktokcdn-us.com',
   '.tiktokcdn-eu.com',
+  '.tiktokcdn-in.com',
+  '.byteoversea.com',
+  '.ttwstatic.com',
   '.ibytedtos.com',
   '.muscdn.com',
   '.cdninstagram.com',
@@ -79,26 +82,52 @@ export function parseYtDlpVideoJson(
   platform: VideoPlatform,
   fallbackUrl: string
 ): ResolvedVideo {
+  const firstEntry =
+    payload._type === 'playlist' &&
+    Array.isArray(payload.entries) &&
+    payload.entries.length > 0 &&
+    payload.entries[0] &&
+    typeof payload.entries[0] === 'object'
+      ? (payload.entries[0] as Record<string, unknown>)
+      : null;
+
+  const effective: Record<string, unknown> = firstEntry
+    ? {
+        ...payload,
+        ...firstEntry,
+        title:
+          (typeof firstEntry.title === 'string' && firstEntry.title.trim()) ||
+          payload.title,
+        uploader:
+          (typeof firstEntry.uploader === 'string' && firstEntry.uploader.trim()) ||
+          payload.uploader,
+        webpage_url:
+          (typeof firstEntry.webpage_url === 'string' &&
+            firstEntry.webpage_url.trim()) ||
+          payload.webpage_url,
+      }
+    : payload;
+
   const platformLabel =
     platform === 'generic'
-      ? deriveGenericPlatformLabel(payload, fallbackUrl)
+      ? deriveGenericPlatformLabel(effective, fallbackUrl)
       : getVideoPlatformLabel(platform);
 
   const id =
-    typeof payload.id === 'string' && payload.id.trim()
-      ? payload.id.trim()
+    typeof effective.id === 'string' && effective.id.trim()
+      ? effective.id.trim()
       : String(Date.now());
   const title =
-    typeof payload.title === 'string' && payload.title.trim()
-      ? payload.title.trim()
+    typeof effective.title === 'string' && effective.title.trim()
+      ? effective.title.trim()
       : `Vidéo ${platformLabel}`;
   const uploader =
-    (typeof payload.uploader === 'string' && payload.uploader.trim()) ||
-    (typeof payload.channel === 'string' && payload.channel.trim()) ||
-    (typeof payload.creator === 'string' && payload.creator.trim()) ||
+    (typeof effective.uploader === 'string' && effective.uploader.trim()) ||
+    (typeof effective.channel === 'string' && effective.channel.trim()) ||
+    (typeof effective.creator === 'string' && effective.creator.trim()) ||
     platformLabel;
 
-  const durationSec = Number(payload.duration);
+  const durationSec = Number(effective.duration);
   const durationMs =
     Number.isFinite(durationSec) && durationSec > 0
       ? Math.round(durationSec * 1000)
@@ -106,12 +135,12 @@ export function parseYtDlpVideoJson(
 
   let thumbnailUrl: string | null = null;
   if (
-    typeof payload.thumbnail === 'string' &&
-    isAllowedVideoThumbnailUrl(payload.thumbnail, platform)
+    typeof effective.thumbnail === 'string' &&
+    isAllowedVideoThumbnailUrl(effective.thumbnail, platform)
   ) {
-    thumbnailUrl = payload.thumbnail;
-  } else if (Array.isArray(payload.thumbnails)) {
-    const reversed = [...(payload.thumbnails as Array<{ url?: string }>)].reverse();
+    thumbnailUrl = effective.thumbnail;
+  } else if (Array.isArray(effective.thumbnails)) {
+    const reversed = [...(effective.thumbnails as Array<{ url?: string }>)].reverse();
     for (const thumb of reversed) {
       if (isAllowedVideoThumbnailUrl(thumb?.url, platform)) {
         thumbnailUrl = thumb.url as string;
@@ -120,23 +149,23 @@ export function parseYtDlpVideoJson(
     }
   }
 
-  const width = Number(payload.width);
-  const height = Number(payload.height);
+  const width = Number(effective.width);
+  const height = Number(effective.height);
   const resolutionLabel =
     Number.isFinite(height) && height > 0
       ? `${height}p${Number.isFinite(width) && width > 0 ? ` (${width}×${height})` : ''}`
       : 'MP4 HD';
 
   const approxRaw =
-    Number(payload.filesize_approx) || Number(payload.filesize) || 0;
+    Number(effective.filesize_approx) || Number(effective.filesize) || 0;
   const filesizeApproxBytes =
     Number.isFinite(approxRaw) && approxRaw > 0 ? Math.round(approxRaw) : null;
 
   const webpageUrl =
-    typeof payload.webpage_url === 'string' &&
-    (payload.webpage_url.startsWith('https://') ||
-      payload.webpage_url.startsWith('http://'))
-      ? payload.webpage_url
+    typeof effective.webpage_url === 'string' &&
+    (effective.webpage_url.startsWith('https://') ||
+      effective.webpage_url.startsWith('http://'))
+      ? effective.webpage_url
       : fallbackUrl;
 
   return {
@@ -226,12 +255,26 @@ export function classifyYtDlpError(
   if (
     lower.includes('empty media response') ||
     lower.includes('login required') ||
+    lower.includes('only works when logged-in') ||
+    lower.includes('confirm your age') ||
+    lower.includes('age-restricted') ||
     lower.includes('requested content is not available') ||
     lower.includes('cookies')
   ) {
     return new DownloadFailure(
       'protected',
       `${getVideoPlatformLabel(platform)} bloque l’accès anonyme à cette vidéo depuis le serveur. Vérifiez qu’elle est publique.`,
+      rawError
+    );
+  }
+
+  if (
+    lower.includes('ffmpeg is not installed') ||
+    lower.includes('ffprobe and ffmpeg not found')
+  ) {
+    return new DownloadFailure(
+      'generic',
+      'Le convertisseur média (ffmpeg) est manquant sur ce serveur.',
       rawError
     );
   }
@@ -273,10 +316,18 @@ export function classifyYtDlpError(
     );
   }
 
-  if (lower.includes('http error 429') || lower.includes('rate limit')) {
+  if (lower.includes('http error 429') || lower.includes('rate limit') || lower.includes('too many requests')) {
     return new DownloadFailure(
       'generic',
       `${getVideoPlatformLabel(platform)} limite temporairement les requêtes. Réessayez dans quelques instants.`,
+      rawError
+    );
+  }
+
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return new DownloadFailure(
+      'generic',
+      'Le serveur distant a mis trop de temps à répondre. Réessayez dans quelques instants.',
       rawError
     );
   }

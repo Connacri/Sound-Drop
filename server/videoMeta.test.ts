@@ -10,7 +10,11 @@ import {
   MSG_PROTECTED_COOKIES_FAILED,
   parseYtDlpVideoJson,
 } from './videoMeta.ts';
-import { buildYtDlpBaseArgs, decodeCookiesBase64 } from './videoService.ts';
+import {
+  buildYtDlpBaseArgs,
+  decodeCookiesBase64,
+  getPreferredYtDlpDownloadUrls,
+} from './videoService.ts';
 
 test('isAllowedVideoThumbnailUrl allows official HTTPS video CDNs and blocks untrusted hosts', () => {
   assert.equal(
@@ -125,6 +129,7 @@ test('decodeCookiesBase64 validates base64 strictly and rejects malformed values
 test('buildYtDlpBaseArgs sets official yt-dlp flags without requiring cookies', () => {
   const withoutCookies = buildYtDlpBaseArgs(null);
   assert.ok(withoutCookies.includes('--no-config'));
+  assert.ok(withoutCookies.includes('--playlist-items'));
   assert.ok(withoutCookies.includes('--remote-components'));
   assert.ok(withoutCookies.includes('ejs:github'));
   assert.ok(withoutCookies.includes('--js-runtimes'));
@@ -134,6 +139,53 @@ test('buildYtDlpBaseArgs sets official yt-dlp flags without requiring cookies', 
   const idx = withCookies.indexOf('--cookies');
   assert.ok(idx !== -1);
   assert.equal(withCookies[idx + 1], '/tmp/cookies.txt');
+
+  const urls = getPreferredYtDlpDownloadUrls();
+  assert.ok(urls.length >= 1);
+  if (process.platform === 'linux' && process.arch === 'x64') {
+    assert.match(urls[0], /yt-dlp_linux$/);
+  }
+});
+
+test('parseYtDlpVideoJson unwraps single-item playlist entries and classifies ffmpeg/timeout errors', () => {
+  const carousel = parseYtDlpVideoJson(
+    {
+      _type: 'playlist',
+      title: 'Carousel Post',
+      uploader: 'ig_creator',
+      webpage_url: 'https://www.instagram.com/p/ABC/',
+      entries: [
+        {
+          id: 'clip1',
+          duration: 18,
+          width: 720,
+          height: 1280,
+          thumbnail: 'https://scontent.cdninstagram.com/v/thumb1.jpg',
+        },
+      ],
+    },
+    'instagram',
+    'https://www.instagram.com/p/ABC/'
+  );
+  assert.equal(carousel.id, 'clip1');
+  assert.equal(carousel.title, 'Carousel Post');
+  assert.equal(carousel.durationMs, 18000);
+  assert.equal(carousel.resolutionLabel, '1280p (720×1280)');
+  assert.equal(carousel.thumbnailUrl, 'https://scontent.cdninstagram.com/v/thumb1.jpg');
+
+  const ffmpegErr = classifyYtDlpError(
+    'ERROR: You have requested merging of multiple formats but ffmpeg is not installed.',
+    'youtube'
+  );
+  assert.equal(ffmpegErr.code, 'generic');
+  assert.match(ffmpegErr.userMessage, /ffmpeg/);
+
+  const timeoutErr = classifyYtDlpError(
+    'ERROR: [generic] Read timed out.',
+    'generic'
+  );
+  assert.equal(timeoutErr.code, 'generic');
+  assert.match(timeoutErr.userMessage, /trop de temps/);
 });
 
 test('formatVideoTelegramCaption builds concise French video caption', () => {

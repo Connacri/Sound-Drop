@@ -36,7 +36,7 @@ const SETUP_STEPS = [
     number: '03.',
     title: 'Déployer sur Render en mode Webhook',
     description:
-      'Sur Render, créez un Blueprint (ou Web Service Docker) relié à votre dépôt GitHub et renseignez TELEGRAM_BOT_TOKEN dans les variables d’environnement. Render injecte automatiquement RENDER_EXTERNAL_URL, ce qui active le webhook /api/telegram/webhook. Optionnel : ajoutez YTDLP_COOKIES_B64 si YouTube ou Instagram demandent une vérification anti-bot depuis l’IP serveur.',
+      'Sur Render, créez un Blueprint (ou Web Service Docker) relié à votre dépôt GitHub et renseignez TELEGRAM_BOT_TOKEN dans les variables d’environnement. Render injecte automatiquement RENDER_EXTERNAL_URL, ce qui active le webhook /api/telegram/webhook. L’image Docker embarque yt-dlp avec curl_cffi et ffmpeg sans configuration supplémentaire (YTDLP_COOKIES_B64 reste facultatif).',
   },
   {
     number: '04.',
@@ -422,11 +422,10 @@ export function BotConfigGuide({
                 </td>
                 <td className="py-3 text-[#63605A]">
                   Accepte tous les domaines publics contenant une vidéo (flux
-                  directs, HLS ou plateformes sociales). Sur Telegram et sur le
-                  web : lecture directe et téléchargement MP4 ou audio MP3 sans
-                  plafond de durée ou de taille côté serveur. Variable
-                  optionnelle <span className="font-mono">YTDLP_COOKIES_B64</span>{' '}
-                  si YouTube/Instagram exigent une session depuis l’hébergeur.
+                  directs, HLS ou plateformes sociales) via yt-dlp avec
+                  impersonation réseau intégrée (curl_cffi). Sur Telegram et sur
+                  le web : lecture directe et téléchargement MP4 ou audio MP3
+                  sans plafond de durée ou de taille côté serveur.
                 </td>
               </tr>
               <tr>

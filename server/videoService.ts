@@ -33,6 +33,7 @@ const RUNTIME_YTDLP_PATH = path.join(os.tmpdir(), 'sounddrop-bin', 'yt-dlp');
 const YTDLP_STALE_AGE_MS = 24 * 60 * 60 * 1000;
 
 let resolvedYtDlpBinPromise: Promise<string> | null = null;
+let cachedFfmpegAvailablePromise: Promise<boolean> | null = null;
 const downloadCache = new Map<
   string,
   { expiresAt: number; result: DownloadedVideoResult }
@@ -40,6 +41,21 @@ const downloadCache = new Map<
 const inFlightDownloads = new Map<string, Promise<DownloadedVideoResult>>();
 const metaCache = new Map<string, { expiresAt: number; video: ResolvedVideo }>();
 const inFlightMeta = new Map<string, Promise<ResolvedVideo>>();
+
+export function getPreferredYtDlpDownloadUrls(): string[] {
+  const base = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download';
+  if (process.platform === 'linux') {
+    if (process.arch === 'arm64') {
+      return [`${base}/yt-dlp_linux_aarch64`, `${base}/yt-dlp`];
+    }
+    if (process.arch === 'x64') {
+      return [`${base}/yt-dlp_linux`, `${base}/yt-dlp`];
+    }
+  } else if (process.platform === 'darwin') {
+    return [`${base}/yt-dlp_macos`, `${base}/yt-dlp`];
+  }
+  return [`${base}/yt-dlp`];
+}
 
 async function fileExistsExecutable(filePath: string): Promise<boolean> {
   try {
@@ -59,23 +75,67 @@ async function isFileFresh(filePath: string, maxAgeMs: number): Promise<boolean>
   }
 }
 
+async function binarySupportsImpersonation(binPath: string): Promise<boolean> {
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      binPath,
+      ['--list-impersonate-targets'],
+      { timeout: 6000 }
+    );
+    return `${stdout}\n${stderr}`.toLowerCase().includes('curl_cffi');
+  } catch {
+    return false;
+  }
+}
+
+async function hasFfmpegBinary(): Promise<boolean> {
+  if (cachedFfmpegAvailablePromise) return cachedFfmpegAvailablePromise;
+  cachedFfmpegAvailablePromise = (async () => {
+    const bin = EXPLICIT_FFMPEG_BIN || 'ffmpeg';
+    try {
+      await execFileAsync(bin, ['-version'], { timeout: 5000 });
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return cachedFfmpegAvailablePromise;
+}
+
 async function downloadLatestYtDlpToRuntime(): Promise<string> {
   const dir = path.dirname(RUNTIME_YTDLP_PATH);
   await fs.mkdir(dir, { recursive: true });
-  const res = await fetch(YTDLP_DOWNLOAD_URL, {
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) {
-    throw new Error(
-      "Impossible d'initialiser l'extracteur vidéo yt-dlp sur ce serveur."
-    );
+
+  const urls = getPreferredYtDlpDownloadUrls();
+  let lastError: Error | null = null;
+  for (const downloadUrl of urls) {
+    try {
+      const res = await fetch(downloadUrl, {
+        signal: AbortSignal.timeout(45000),
+      });
+      if (!res.ok) {
+        lastError = new Error(`HTTP ${res.status} on ${downloadUrl}`);
+        continue;
+      }
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (bytes.byteLength < 100_000) {
+        lastError = new Error(`Downloaded yt-dlp asset too small (${bytes.byteLength} B)`);
+        continue;
+      }
+      const tmpFile = `${RUNTIME_YTDLP_PATH}.${process.pid}.${Date.now()}.tmp`;
+      await fs.writeFile(tmpFile, bytes, { mode: 0o755 });
+      await fs.chmod(tmpFile, 0o755);
+      await fs.rename(tmpFile, RUNTIME_YTDLP_PATH);
+      return RUNTIME_YTDLP_PATH;
+    } catch (err) {
+      lastError = err instanceof Error ? err : new Error(String(err));
+    }
   }
-  const bytes = Buffer.from(await res.arrayBuffer());
-  const tmpFile = `${RUNTIME_YTDLP_PATH}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(tmpFile, bytes, { mode: 0o755 });
-  await fs.chmod(tmpFile, 0o755);
-  await fs.rename(tmpFile, RUNTIME_YTDLP_PATH);
-  return RUNTIME_YTDLP_PATH;
+
+  throw (
+    lastError ||
+    new Error("Impossible d'initialiser l'extracteur vidéo yt-dlp sur ce serveur.")
+  );
 }
 
 export async function ensureYtDlpBinary(): Promise<string> {
@@ -89,10 +149,21 @@ export async function ensureYtDlpBinary(): Promise<string> {
       return explicitPath;
     }
 
-    if (
-      (await fileExistsExecutable(RUNTIME_YTDLP_PATH)) &&
-      (await isFileFresh(RUNTIME_YTDLP_PATH, YTDLP_STALE_AGE_MS))
-    ) {
+    const expectsBundledImpersonation =
+      (process.platform === 'linux' &&
+        (process.arch === 'x64' || process.arch === 'arm64')) ||
+      process.platform === 'darwin';
+
+    const isReadyCandidate = async (candidate: string): Promise<boolean> => {
+      if (!(await fileExistsExecutable(candidate))) return false;
+      if (!(await isFileFresh(candidate, YTDLP_STALE_AGE_MS))) return false;
+      if (expectsBundledImpersonation) {
+        return binarySupportsImpersonation(candidate);
+      }
+      return true;
+    };
+
+    if (await isReadyCandidate(RUNTIME_YTDLP_PATH)) {
       return RUNTIME_YTDLP_PATH;
     }
 
@@ -103,15 +174,12 @@ export async function ensureYtDlpBinary(): Promise<string> {
     ];
 
     for (const candidate of systemCandidates) {
-      if (
-        (await fileExistsExecutable(candidate)) &&
-        (await isFileFresh(candidate, YTDLP_STALE_AGE_MS))
-      ) {
+      if (await isReadyCandidate(candidate)) {
         return candidate;
       }
     }
 
-    // Try refreshing from official yt-dlp GitHub release when missing or stale (> 24h)
+    // Download/refresh standalone binary (with curl_cffi + ejs) from GitHub releases
     try {
       return await downloadLatestYtDlpToRuntime();
     } catch {
@@ -147,6 +215,8 @@ export function buildYtDlpBaseArgs(cookiePath: string | null): string[] {
     '--no-config',
     '--no-warnings',
     '--no-playlist',
+    '--playlist-items',
+    '1',
     '--socket-timeout',
     '15',
     '--retries',
@@ -316,17 +386,20 @@ export async function resolveVideoMetadata(
 
       const cookiePath = await prepareOptionalCookies(tmpDir);
       const cookiesInUse = Boolean(cookiePath);
-      const args = [
-        ...buildYtDlpBaseArgs(cookiePath),
-        '--dump-single-json',
-        '--skip-download',
-        '--',
-        targetUrl,
-      ];
+      const baseArgs = buildYtDlpBaseArgs(cookiePath);
 
       let stdout = '';
       let ytDlpFailure: DownloadFailure | null = null;
+      let useImpersonate = false;
       for (let attempt = 0; attempt < 3; attempt += 1) {
+        const args = [
+          ...baseArgs,
+          ...(useImpersonate ? ['--impersonate', 'chrome'] : []),
+          '--dump-single-json',
+          '--skip-download',
+          '--',
+          targetUrl,
+        ];
         try {
           const execRes = await execFileAsync(ytDlpBin, args, {
             timeout: 30000,
@@ -345,6 +418,20 @@ export async function resolveVideoMetadata(
               errText.includes('Unable to extract webpage video data'));
           if (attempt < 2 && isTransientTikTok) {
             await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
+            continue;
+          }
+          const isGenericTlsChallenge =
+            platform === 'generic' &&
+            !useImpersonate &&
+            (errText.includes('403') ||
+              errText.toLowerCase().includes('cloudflare') ||
+              errText.toLowerCase().includes('impersonate'));
+          if (
+            attempt === 0 &&
+            isGenericTlsChallenge &&
+            (await binarySupportsImpersonation(ytDlpBin))
+          ) {
+            useImpersonate = true;
             continue;
           }
           ytDlpFailure = classifyYtDlpError(errText, platform, cookiesInUse);
@@ -458,30 +545,45 @@ export async function downloadVideoMedia(
     try {
       const cookiePath = await prepareOptionalCookies(tmpDir);
       const cookiesInUse = Boolean(cookiePath);
+      const ffmpegAvailable = await hasFfmpegBinary();
       const outputTemplate = path.join(tmpDir, 'media.%(ext)s');
+
+      if (audioOnly && !ffmpegAvailable) {
+        throw new DownloadFailure(
+          'generic',
+          'Le convertisseur média (ffmpeg) est manquant sur ce serveur pour extraire le MP3.',
+          'ffmpeg missing for audioOnly extraction'
+        );
+      }
 
       const formatSelector = audioOnly
         ? 'bestaudio/best'
-        : 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+        : ffmpegAvailable
+          ? 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b'
+          : 'b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/b[ext=mp4]/b';
 
-      const args = [
-        ...buildYtDlpBaseArgs(cookiePath),
-        '--no-exec',
-        ...(EXPLICIT_FFMPEG_BIN ? ['--ffmpeg-location', EXPLICIT_FFMPEG_BIN] : []),
-        '-f',
-        formatSelector,
-        ...(audioOnly
-          ? ['-x', '--audio-format', 'mp3', '--audio-quality', '192K']
-          : ['--merge-output-format', 'mp4']),
-        '--print-json',
-        '-o',
-        outputTemplate,
-        '--',
-        url,
-      ];
-
+      const baseArgs = buildYtDlpBaseArgs(cookiePath);
       let stdout = '';
+      let useImpersonate = false;
       for (let attempt = 0; attempt < 3; attempt += 1) {
+        const args = [
+          ...baseArgs,
+          ...(useImpersonate ? ['--impersonate', 'chrome'] : []),
+          '--no-exec',
+          ...(EXPLICIT_FFMPEG_BIN ? ['--ffmpeg-location', EXPLICIT_FFMPEG_BIN] : []),
+          '-f',
+          formatSelector,
+          ...(audioOnly
+            ? ['-x', '--audio-format', 'mp3', '--audio-quality', '192K']
+            : ffmpegAvailable
+              ? ['--merge-output-format', 'mp4']
+              : []),
+          '--print-json',
+          '-o',
+          outputTemplate,
+          '--',
+          url,
+        ];
         try {
           const execRes = await execFileAsync(ytDlpBin, args, {
             maxBuffer: 50 * 1024 * 1024,
@@ -498,6 +600,20 @@ export async function downloadVideoMedia(
               errText.includes('Unable to extract webpage video data'));
           if (attempt < 2 && isTransientTikTok) {
             await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
+            continue;
+          }
+          const isGenericTlsChallenge =
+            platform === 'generic' &&
+            !useImpersonate &&
+            (errText.includes('403') ||
+              errText.toLowerCase().includes('cloudflare') ||
+              errText.toLowerCase().includes('impersonate'));
+          if (
+            attempt === 0 &&
+            isGenericTlsChallenge &&
+            (await binarySupportsImpersonation(ytDlpBin))
+          ) {
+            useImpersonate = true;
             continue;
           }
           throw classifyYtDlpError(errText, platform, cookiesInUse);
