@@ -25,17 +25,19 @@ export function resolveWebhookBaseUrl(env: {
   }
 }
 
+const TELEGRAM_SAFE_SECRET_REGEX = /^[A-Za-z0-9_-]{8,256}$/;
+
 export function deriveWebhookSecret(
   botToken: string,
   configuredSecret?: string
 ): string {
   const manual = configuredSecret?.trim();
-  if (manual && manual.length >= 8) {
-    return manual.slice(0, 256);
+  if (manual && TELEGRAM_SAFE_SECRET_REGEX.test(manual)) {
+    return manual;
   }
   return crypto
     .createHmac('sha256', botToken)
-    .update('sounddrop-telegram-webhook-v1')
+    .update(manual ? `custom:${manual}` : 'sounddrop-telegram-webhook-v1')
     .digest('hex');
 }
 

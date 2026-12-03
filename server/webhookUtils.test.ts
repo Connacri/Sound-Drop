@@ -49,6 +49,10 @@ test('deriveWebhookSecret and isValidWebhookSecretHeader validate securely', () 
 
   const custom = deriveWebhookSecret('12345:test-token', 'my-custom-render-secret');
   assert.equal(custom, 'my-custom-render-secret');
+
+  const renderBase64 = deriveWebhookSecret('12345:test-token', 'abc+def/ghi==');
+  assert.match(renderBase64, /^[A-Za-z0-9_-]{8,256}$/);
+  assert.equal(renderBase64, deriveWebhookSecret('12345:test-token', 'abc+def/ghi=='));
 });
 
 test('UpdateDeduplicator prevents duplicate Telegram update processing and bounds memory', () => {
