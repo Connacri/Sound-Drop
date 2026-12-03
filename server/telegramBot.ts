@@ -6,7 +6,11 @@ import {
   isVideoPlatform,
   parseAndValidateMediaUrl,
 } from '../src/lib/soundcloudUrl.ts';
-import type { ResolvedPlaylist } from '../src/types/bot.ts';
+import type {
+  ResolvedPlaylist,
+  VideoSeriesEpisode,
+  VideoSeriesInfo,
+} from '../src/types/bot.ts';
 import { addExtractionRecord } from './historyStore.ts';
 import {
   PLAYLIST_BATCH_SIZE,
@@ -34,6 +38,7 @@ import {
 import {
   deriveWebhookSecret,
   isValidWebhookSecretHeader,
+  resolveWebAppUrl,
   resolveWebhookBaseUrl,
   UpdateDeduplicator,
 } from './webhookUtils.ts';
@@ -78,8 +83,21 @@ interface PendingPlaylistSession {
   createdAt: number;
 }
 
+interface PendingSeriesSession {
+  series: VideoSeriesInfo;
+  currentVideoUrl: string;
+  allowSingleCurrent: boolean;
+  chatId: number;
+  createdAt: number;
+  selectedIndices: Set<number>;
+  page: number;
+  activeQueue?: VideoSeriesEpisode[];
+  activeFormat?: 'mp4' | 'mp3';
+}
+
 const pendingPlaylistSessions = new Map<string, PendingPlaylistSession>();
 const pendingVideoSessions = new Map<string, PendingPlaylistSession>();
+const pendingSeriesSessions = new Map<string, PendingSeriesSession>();
 const PLAYLIST_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 function createPlaylistSession(url: string, chatId: number): string {
@@ -103,6 +121,35 @@ function createVideoSession(url: string, chatId: number): string {
   }
   const token = crypto.randomBytes(6).toString('hex');
   pendingVideoSessions.set(token, { url, chatId, createdAt: now });
+  return token;
+}
+
+function createSeriesSession(
+  series: VideoSeriesInfo,
+  currentVideoUrl: string,
+  allowSingleCurrent: boolean,
+  chatId: number
+): string {
+  const now = Date.now();
+  for (const [key, session] of pendingSeriesSessions.entries()) {
+    if (now - session.createdAt > PLAYLIST_SESSION_TTL_MS) {
+      pendingSeriesSessions.delete(key);
+    }
+  }
+  const token = crypto.randomBytes(6).toString('hex');
+  const selectedIndices = new Set<number>();
+  if (series.currentEpisodeIndex) {
+    selectedIndices.add(series.currentEpisodeIndex);
+  }
+  pendingSeriesSessions.set(token, {
+    series,
+    currentVideoUrl,
+    allowSingleCurrent,
+    chatId,
+    createdAt: now,
+    selectedIndices,
+    page: 0,
+  });
   return token;
 }
 
@@ -140,8 +187,9 @@ export function getHelpMessage(): string {
     'Aide SoundDrop Bot :',
     '',
     '• Audio : morceaux et playlists SoundCloud (/sets/) et Spotify (/track/, /playlist/, /album/).',
-    '• Vidéo MP4 : YouTube, Facebook, TikTok, Instagram et tout site web contenant une vidéo publique.',
-    '• Playlists : envoi par tranches de 20 morceaux MP3 avec bouton « 20 suivants » jusqu’à la fin complète de la playlist.',
+    '• Vidéo MP4 / MP3 : YouTube, Facebook, TikTok, Instagram et tout site web contenant une vidéo publique.',
+    '• Séries TikTok : détection automatique de tous les épisodes depuis un lien d’épisode ou de playlist, avec choix d’envoyer toute la série ou de sélectionner des épisodes précis.',
+    '• Playlists & séries : envoi par tranches de 20 éléments avec bouton « 20 suivants » jusqu’au bout.',
     '• Aucune limite artificielle imposée sur la durée, la taille ou le nombre de titres.',
   ].join('\n');
 }
@@ -290,17 +338,32 @@ function registerHandlers(bot: Bot, token: string): void {
     fsConfig = parseForceSubscribeConfig(process.env)
   ): InlineKeyboard => {
     const keyboard = new InlineKeyboard();
+    const webAppUrl = resolveWebAppUrl(process.env);
     const uname = targetBot.botInfo?.username || botUsername;
+
+    if (webAppUrl) {
+      keyboard.webApp('✨ OPEN MEDIA CENTER', webAppUrl).row();
+    }
     if (uname) {
-      keyboard.url('🚀 OPEN DOWNLOADER BOT', `https://t.me/${uname}`).row();
+      keyboard.url('🚀 OPEN DOWNLOADER', `https://t.me/${uname}`).row();
     }
-    if (fsConfig.channel?.inviteUrl) {
-      keyboard.url('📢 Join Our Channel', fsConfig.channel.inviteUrl).row();
+
+    keyboard
+      .text('🎧 Music Downloader', 'menu_music')
+      .text('🎬 Video Downloader', 'menu_video')
+      .row()
+      .text('📂 Playlist Downloader', 'menu_playlist');
+
+    if (fsConfig.channel?.inviteUrl || fsConfig.group?.inviteUrl) {
+      keyboard.row();
+      if (fsConfig.channel?.inviteUrl) {
+        keyboard.url('📢 Join Our Channel', fsConfig.channel.inviteUrl);
+      }
+      if (fsConfig.group?.inviteUrl) {
+        keyboard.url('👥 Join Our Community', fsConfig.group.inviteUrl);
+      }
     }
-    if (fsConfig.group?.inviteUrl) {
-      keyboard.url('👥 Join Our Community', fsConfig.group.inviteUrl).row();
-    }
-    keyboard.text('🎵 Start Downloading', 'start_downloading');
+
     return keyboard;
   };
 
@@ -314,6 +377,27 @@ function registerHandlers(bot: Bot, token: string): void {
     await ctx.reply(getHelpMessage(), {
       reply_markup: buildWelcomeKeyboard(bot),
     });
+  });
+
+  bot.callbackQuery('menu_music', async (ctx) => {
+    await ctx.answerCallbackQuery().catch(() => {});
+    await ctx.reply(
+      '🎧 Music Downloader — Envoyez un lien SoundCloud ou Spotify (titre ou lien court) pour recevoir le MP3.'
+    );
+  });
+
+  bot.callbackQuery('menu_video', async (ctx) => {
+    await ctx.answerCallbackQuery().catch(() => {});
+    await ctx.reply(
+      '🎬 Video Downloader — Envoyez un lien YouTube, TikTok, Facebook, Instagram, X, Vimeo ou tout site vidéo : vous pourrez choisir 🎵 MP3 ou 🎬 MP4.'
+    );
+  });
+
+  bot.callbackQuery('menu_playlist', async (ctx) => {
+    await ctx.answerCallbackQuery().catch(() => {});
+    await ctx.reply(
+      '📂 Playlist Downloader — Envoyez un lien de playlist ou album SoundCloud/Spotify : je les enverrai par tranches de 20 avec le bouton « 20 suivants » jusqu’au bout.'
+    );
   });
 
   bot.callbackQuery('start_downloading', async (ctx) => {
@@ -683,6 +767,647 @@ function registerHandlers(bot: Bot, token: string): void {
     }
   });
 
+  const buildSeriesSummaryContent = (
+    session: PendingSeriesSession,
+    sessionToken: string
+  ): { text: string; reply_markup: InlineKeyboard } => {
+    const { series, allowSingleCurrent } = session;
+    const total = series.episodes.length;
+    const keyboard = new InlineKeyboard();
+
+    if (allowSingleCurrent) {
+      keyboard
+        .text('🎬 Cet épisode (MP4)', `ser_one:${sessionToken}:mp4`)
+        .text('🎵 Cet épisode (MP3)', `ser_one:${sessionToken}:mp3`)
+        .row();
+    }
+
+    keyboard
+      .text(`📦 Toute la série (${total} · MP4)`, `ser_all:${sessionToken}:mp4`)
+      .text(`🎵 Toute la série (${total} · MP3)`, `ser_all:${sessionToken}:mp3`)
+      .row()
+      .text(`☑️ Choisir des épisodes (${total})`, `ser_pick:${sessionToken}:0`);
+
+    const lines = [
+      `📚 Série TikTok détectée : « ${series.title} »`,
+      `Créateur : ${series.creator} · ${series.totalEpisodes} épisode${series.totalEpisodes > 1 ? 's' : ''}`,
+    ];
+    if (series.currentEpisodeIndex) {
+      const currentEp = series.episodes.find(
+        (ep) => ep.index === series.currentEpisodeIndex
+      );
+      if (currentEp) {
+        lines.push(`Épisode actuel : #${currentEp.index} — ${currentEp.title.slice(0, 70)}`);
+      }
+    }
+    lines.push(
+      '',
+      'Téléchargez cet épisode, toute la série (par lots de 20) ou choisissez des épisodes précis :'
+    );
+
+    return { text: lines.join('\n'), reply_markup: keyboard };
+  };
+
+  const buildSeriesPickerContent = (
+    session: PendingSeriesSession,
+    sessionToken: string
+  ): { text: string; reply_markup: InlineKeyboard } => {
+    const { series, selectedIndices } = session;
+    const total = series.episodes.length;
+    const totalPages = Math.max(1, Math.ceil(total / PLAYLIST_BATCH_SIZE));
+    const page = Math.min(Math.max(0, session.page), totalPages - 1);
+    const start = page * PLAYLIST_BATCH_SIZE;
+    const pageEpisodes = series.episodes.slice(start, start + PLAYLIST_BATCH_SIZE);
+
+    const keyboard = new InlineKeyboard();
+    pageEpisodes.forEach((ep, idx) => {
+      const isChecked = selectedIndices.has(ep.index);
+      const labelNum = ep.episodeNumber ?? ep.index;
+      keyboard.text(
+        `${isChecked ? '✅' : '⬜'} Ép. ${labelNum}${ep.isCurrentEpisode ? ' ★' : ''}`,
+        `ser_tog:${sessionToken}:${ep.index}`
+      );
+      if ((idx + 1) % 4 === 0 || idx === pageEpisodes.length - 1) {
+        keyboard.row();
+      }
+    });
+
+    if (totalPages > 1) {
+      if (page > 0) {
+        keyboard.text('◀️ 20 préc.', `ser_pick:${sessionToken}:${page - 1}`);
+      }
+      if (page + 1 < totalPages) {
+        keyboard.text('▶️ 20 suiv.', `ser_pick:${sessionToken}:${page + 1}`);
+      }
+      keyboard.row();
+    }
+
+    keyboard
+      .text('✅ Tout (page)', `ser_selpage:${sessionToken}:${page}:1`)
+      .text('⬜ Rien (page)', `ser_selpage:${sessionToken}:${page}:0`)
+      .row()
+      .text(
+        selectedIndices.size === total
+          ? `⬜ Tout décocher (${total})`
+          : `☑️ Tout cocher (${total})`,
+        `ser_selall:${sessionToken}:${page}:${selectedIndices.size === total ? '0' : '1'}`
+      )
+      .row();
+
+    if (selectedIndices.size > 0) {
+      keyboard
+        .text(
+          `🎬 Télécharger (${selectedIndices.size} · MP4)`,
+          `ser_dl:${sessionToken}:mp4`
+        )
+        .text(
+          `🎵 Télécharger (${selectedIndices.size} · MP3)`,
+          `ser_dl:${sessionToken}:mp3`
+        )
+        .row();
+    }
+
+    keyboard.text('⬅️ Retour aux options', `ser_menu:${sessionToken}`);
+
+    const listLines = pageEpisodes.map((ep) => {
+      const mark = selectedIndices.has(ep.index) ? '✅' : '⬜';
+      const labelNum = ep.episodeNumber ?? ep.index;
+      const snippet =
+        ep.title.length > 46 ? `${ep.title.slice(0, 43)}...` : ep.title;
+      return `${mark} ${String(labelNum).padStart(2, '0')}. ${snippet}${ep.isCurrentEpisode ? ' (actuel)' : ''}`;
+    });
+
+    const header = [
+      `☑️ Sélection d’épisodes — « ${series.title} »`,
+      `Page ${page + 1}/${totalPages} (${start + 1}–${start + pageEpisodes.length} / ${total}) · ${selectedIndices.size} sélectionné${selectedIndices.size > 1 ? 's' : ''}`,
+      '',
+      ...listLines,
+    ].join('\n');
+
+    return { text: header, reply_markup: keyboard };
+  };
+
+  const sendSeriesBatch = async (params: {
+    ctx: Context;
+    chatId: number;
+    statusMessageId: number;
+    session: PendingSeriesSession;
+    sessionToken: string;
+    offset: number;
+  }) => {
+    const { ctx, chatId, statusMessageId, session, sessionToken, offset } = params;
+    const queue = session.activeQueue || session.series.episodes;
+    const chosenFormat = session.activeFormat || 'mp4';
+    const audioOnly = chosenFormat === 'mp3';
+
+    if (queue.length === 0) {
+      await ctx.api
+        .editMessageText(
+          chatId,
+          statusMessageId,
+          'Aucun épisode sélectionné à envoyer.'
+        )
+        .catch(() => {});
+      return;
+    }
+
+    const batch = queue.slice(offset, offset + PLAYLIST_BATCH_SIZE);
+    if (batch.length === 0) {
+      await ctx.api
+        .editMessageText(
+          chatId,
+          statusMessageId,
+          `Série « ${session.series.title} » déjà entièrement envoyée (${queue.length}/${queue.length}).`
+        )
+        .catch(() => {});
+      return;
+    }
+
+    const rangeStart = offset + 1;
+    const rangeEnd = offset + batch.length;
+    await ctx.api
+      .editMessageText(
+        chatId,
+        statusMessageId,
+        `📚 Série « ${session.series.title} » — envoi des épisodes ${rangeStart} à ${rangeEnd} sur ${queue.length} (${chosenFormat.toUpperCase()})...`
+      )
+      .catch(() => {});
+
+    let sentCount = 0;
+    const failedNotes: string[] = [];
+
+    for (const ep of batch) {
+      if (!(await verifyBeforeDownloadForChat(ctx, chatId, statusMessageId))) {
+        return;
+      }
+      try {
+        await ctx.api.sendChatAction(
+          chatId,
+          audioOnly ? 'upload_document' : 'upload_video'
+        );
+        const vidResult = await downloadVideoMedia(ep.permalinkUrl, {
+          audioOnly,
+          telegramTarget: true,
+        });
+
+        const caption = [
+          `📺 ${session.series.title} — Ép. ${ep.episodeNumber ?? ep.index}`,
+          formatVideoTelegramCaption(vidResult.video),
+        ].join('\n');
+
+        if (audioOnly) {
+          await ctx.api.sendAudio(
+            chatId,
+            new InputFile(vidResult.buffer, vidResult.filename),
+            {
+              title: vidResult.video.title || ep.title,
+              performer: vidResult.video.uploader || session.series.creator,
+              duration:
+                vidResult.video.durationMs > 0
+                  ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
+                  : undefined,
+              caption,
+            }
+          );
+        } else {
+          await ctx.api.sendVideo(
+            chatId,
+            new InputFile(vidResult.buffer, vidResult.filename),
+            {
+              caption,
+              duration:
+                vidResult.video.durationMs > 0
+                  ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
+                  : undefined,
+              supports_streaming: true,
+            }
+          );
+        }
+
+        sentCount += 1;
+        botProcessedCount += 1;
+        addExtractionRecord({
+          source: 'telegram',
+          status: 'success',
+          url: vidResult.video.permalinkUrl || ep.permalinkUrl,
+          title: `${session.series.title} — Ép. ${ep.episodeNumber ?? ep.index} (${chosenFormat.toUpperCase()})`,
+          artist: session.series.creator,
+          durationMs: vidResult.video.durationMs,
+          sizeBytes: vidResult.sizeBytes,
+          artworkUrl: vidResult.video.thumbnailUrl || ep.thumbnailUrl,
+          errorMessage: null,
+        });
+
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      } catch (epErr) {
+        const reason = formatTelegramUploadError(epErr, token);
+        failedNotes.push(`Ép. ${ep.episodeNumber ?? ep.index} (${reason})`);
+      }
+    }
+
+    const nextOffset = offset + batch.length;
+    const remainingCount = Math.max(0, queue.length - nextOffset);
+
+    const summaryLines = [
+      `📚 Série « ${session.series.title} » — lot ${rangeStart}–${rangeEnd} terminé : ${sentCount}/${batch.length} ${chosenFormat.toUpperCase()} envoyés (${rangeEnd}/${queue.length} au total).`,
+    ];
+
+    if (failedNotes.length > 0) {
+      const preview = failedNotes.slice(0, 4).join(' ; ');
+      const extra =
+        failedNotes.length > 4 ? ` (+${failedNotes.length - 4} autre(s))` : '';
+      summaryLines.push(`Ignorés : ${preview}${extra}`);
+    }
+
+    let replyMarkup: InlineKeyboard | undefined;
+    if (remainingCount > 0) {
+      const nextCount = Math.min(PLAYLIST_BATCH_SIZE, remainingCount);
+      const nextEnd = nextOffset + nextCount;
+      summaryLines.push(
+        `Il reste ${remainingCount} épisode${remainingCount > 1 ? 's' : ''}. Cliquez ci-dessous pour recevoir les ${nextCount} suivants :`
+      );
+      replyMarkup = new InlineKeyboard().text(
+        `▶️ Envoyer les ${nextCount} suivants (${nextOffset + 1}–${nextEnd} / ${queue.length})`,
+        `ser_next:${sessionToken}:${nextOffset}`
+      );
+    } else {
+      summaryLines.push('Tous les épisodes demandés ont été envoyés jusqu’au bout.');
+    }
+
+    await ctx.api
+      .sendMessage(chatId, summaryLines.join('\n'), {
+        ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      })
+      .catch(async () => {
+        await ctx.api
+          .editMessageText(chatId, statusMessageId, summaryLines.join('\n'), {
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          })
+          .catch(() => {});
+      });
+
+    await ctx.api.deleteMessage(chatId, statusMessageId).catch(() => {});
+  };
+
+  bot.callbackQuery(/^ser_menu:([a-f0-9]+)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    if (!session || !chatId || session.chatId !== chatId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+    await ctx.answerCallbackQuery().catch(() => {});
+    const summary = buildSeriesSummaryContent(session, sessionToken);
+    await ctx
+      .editMessageText(summary.text, { reply_markup: summary.reply_markup })
+      .catch(() => {});
+  });
+
+  bot.callbackQuery(/^ser_pick:([a-f0-9]+):(\d+)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const page = Number.parseInt(ctx.match[2], 10);
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    if (!session || !chatId || session.chatId !== chatId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+    session.page = Number.isInteger(page) && page >= 0 ? page : 0;
+    await ctx.answerCallbackQuery().catch(() => {});
+    const picker = buildSeriesPickerContent(session, sessionToken);
+    await ctx
+      .editMessageText(picker.text, { reply_markup: picker.reply_markup })
+      .catch(() => {});
+  });
+
+  bot.callbackQuery(/^ser_tog:([a-f0-9]+):(\d+)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const epIndex = Number.parseInt(ctx.match[2], 10);
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    if (!session || !chatId || session.chatId !== chatId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+    if (session.selectedIndices.has(epIndex)) {
+      session.selectedIndices.delete(epIndex);
+    } else {
+      session.selectedIndices.add(epIndex);
+    }
+    await ctx.answerCallbackQuery().catch(() => {});
+    const picker = buildSeriesPickerContent(session, sessionToken);
+    await ctx
+      .editMessageText(picker.text, { reply_markup: picker.reply_markup })
+      .catch(() => {});
+  });
+
+  bot.callbackQuery(/^ser_selpage:([a-f0-9]+):(\d+):(0|1)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const page = Number.parseInt(ctx.match[2], 10);
+    const select = ctx.match[3] === '1';
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    if (!session || !chatId || session.chatId !== chatId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+    session.page = Number.isInteger(page) && page >= 0 ? page : 0;
+    const start = session.page * PLAYLIST_BATCH_SIZE;
+    const slice = session.series.episodes.slice(start, start + PLAYLIST_BATCH_SIZE);
+    for (const ep of slice) {
+      if (select) {
+        session.selectedIndices.add(ep.index);
+      } else {
+        session.selectedIndices.delete(ep.index);
+      }
+    }
+    await ctx.answerCallbackQuery().catch(() => {});
+    const picker = buildSeriesPickerContent(session, sessionToken);
+    await ctx
+      .editMessageText(picker.text, { reply_markup: picker.reply_markup })
+      .catch(() => {});
+  });
+
+  bot.callbackQuery(/^ser_selall:([a-f0-9]+):(\d+):(0|1)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const page = Number.parseInt(ctx.match[2], 10);
+    const select = ctx.match[3] === '1';
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    if (!session || !chatId || session.chatId !== chatId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+    session.page = Number.isInteger(page) && page >= 0 ? page : 0;
+    session.selectedIndices.clear();
+    if (select) {
+      for (const ep of session.series.episodes) {
+        session.selectedIndices.add(ep.index);
+      }
+    }
+    await ctx.answerCallbackQuery().catch(() => {});
+    const picker = buildSeriesPickerContent(session, sessionToken);
+    await ctx
+      .editMessageText(picker.text, { reply_markup: picker.reply_markup })
+      .catch(() => {});
+  });
+
+  bot.callbackQuery(/^ser_one:([a-f0-9]+):(mp4|mp3)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const chosenFormat = ctx.match[2] as 'mp4' | 'mp3';
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    if (!session || !chatId || session.chatId !== chatId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien TikTok.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const audioOnly = chosenFormat === 'mp3';
+    await ctx
+      .answerCallbackQuery({
+        text: audioOnly
+          ? 'Extraction MP3 de l’épisode en cours...'
+          : 'Téléchargement MP4 de l’épisode en cours...',
+      })
+      .catch(() => {});
+
+    const messageId = ctx.callbackQuery.message?.message_id;
+    if (messageId) {
+      await ctx.api
+        .editMessageText(
+          chatId,
+          messageId,
+          audioOnly
+            ? '🎵 Extraction audio MP3 de l’épisode en cours...'
+            : '🎬 Téléchargement vidéo MP4 de l’épisode en cours...'
+        )
+        .catch(() => {});
+    }
+
+    try {
+      await ctx.api.sendChatAction(
+        chatId,
+        audioOnly ? 'upload_document' : 'upload_video'
+      );
+      const vidResult = await downloadVideoMedia(session.currentVideoUrl, {
+        audioOnly,
+        telegramTarget: true,
+      });
+      const caption = formatVideoTelegramCaption(vidResult.video);
+      if (audioOnly) {
+        await ctx.api.sendAudio(
+          chatId,
+          new InputFile(vidResult.buffer, vidResult.filename),
+          {
+            title: vidResult.video.title,
+            performer: vidResult.video.uploader,
+            duration:
+              vidResult.video.durationMs > 0
+                ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
+                : undefined,
+            caption,
+          }
+        );
+      } else {
+        await ctx.api.sendVideo(
+          chatId,
+          new InputFile(vidResult.buffer, vidResult.filename),
+          {
+            caption,
+            duration:
+              vidResult.video.durationMs > 0
+                ? Math.max(1, Math.round(vidResult.video.durationMs / 1000))
+                : undefined,
+            supports_streaming: true,
+          }
+        );
+      }
+      botProcessedCount += 1;
+      addExtractionRecord({
+        source: 'telegram',
+        status: 'success',
+        url: vidResult.video.permalinkUrl || session.currentVideoUrl,
+        title: `${vidResult.video.title} (${chosenFormat.toUpperCase()})`,
+        artist: vidResult.video.uploader,
+        durationMs: vidResult.video.durationMs,
+        sizeBytes: vidResult.sizeBytes,
+        artworkUrl: vidResult.video.thumbnailUrl,
+        errorMessage: null,
+      });
+      if (messageId) {
+        await ctx.api.deleteMessage(chatId, messageId).catch(() => {});
+      }
+    } catch (err) {
+      const message = formatTelegramUploadError(err, token);
+      if (messageId) {
+        await ctx.api
+          .editMessageText(
+            chatId,
+            messageId,
+            `Impossible de télécharger cet épisode : ${message}`
+          )
+          .catch(() => {});
+      }
+    }
+  });
+
+  bot.callbackQuery(/^ser_all:([a-f0-9]+):(mp4|mp3)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const chosenFormat = ctx.match[2] as 'mp4' | 'mp3';
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    const messageId = ctx.callbackQuery.message?.message_id;
+    if (!session || !chatId || session.chatId !== chatId || !messageId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    session.activeQueue = session.series.episodes;
+    session.activeFormat = chosenFormat;
+    await ctx
+      .answerCallbackQuery({
+        text: `Envoi de toute la série en ${chosenFormat.toUpperCase()}...`,
+      })
+      .catch(() => {});
+
+    await sendSeriesBatch({
+      ctx,
+      chatId,
+      statusMessageId: messageId,
+      session,
+      sessionToken,
+      offset: 0,
+    });
+  });
+
+  bot.callbackQuery(/^ser_dl:([a-f0-9]+):(mp4|mp3)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const chosenFormat = ctx.match[2] as 'mp4' | 'mp3';
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    const messageId = ctx.callbackQuery.message?.message_id;
+    if (!session || !chatId || session.chatId !== chatId || !messageId) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    const queue = session.series.episodes.filter((ep) =>
+      session.selectedIndices.has(ep.index)
+    );
+    if (queue.length === 0) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Sélectionnez au moins un épisode avant de télécharger.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    session.activeQueue = queue;
+    session.activeFormat = chosenFormat;
+    await ctx
+      .answerCallbackQuery({
+        text: `Envoi de ${queue.length} épisode(s) en ${chosenFormat.toUpperCase()}...`,
+      })
+      .catch(() => {});
+
+    await sendSeriesBatch({
+      ctx,
+      chatId,
+      statusMessageId: messageId,
+      session,
+      sessionToken,
+      offset: 0,
+    });
+  });
+
+  bot.callbackQuery(/^ser_next:([a-f0-9]+):(\d+)$/, async (ctx) => {
+    const sessionToken = ctx.match[1];
+    const offset = Number.parseInt(ctx.match[2], 10);
+    const session = pendingSeriesSessions.get(sessionToken);
+    const chatId = ctx.chat?.id;
+    if (
+      !session ||
+      !chatId ||
+      session.chatId !== chatId ||
+      !Number.isInteger(offset) ||
+      offset < 0
+    ) {
+      await ctx
+        .answerCallbackQuery({
+          text: 'Session expirée : renvoyez le lien de la série.',
+          show_alert: true,
+        })
+        .catch(() => {});
+      return;
+    }
+
+    await ctx
+      .answerCallbackQuery({
+        text: `Envoi des épisodes suivants à partir du #${offset + 1}...`,
+      })
+      .catch(() => {});
+
+    if (ctx.callbackQuery.message) {
+      await ctx.editMessageReplyMarkup({ reply_markup: undefined }).catch(() => {});
+    }
+
+    const statusMsg = await ctx.reply(
+      `📚 Chargement de la suite de la série (à partir de l’épisode ${offset + 1})...`
+    );
+
+    await sendSeriesBatch({
+      ctx,
+      chatId,
+      statusMessageId: statusMsg.message_id,
+      session,
+      sessionToken,
+      offset,
+    });
+  });
+
   bot.on('message:text', async (ctx) => {
     const text = ctx.message.text.trim();
     if (text.startsWith('/')) {
@@ -719,14 +1444,42 @@ function registerHandlers(bot: Bot, token: string): void {
       if (canonical.mediaCategory === 'video') {
         if (!(await verifyBeforeDownload())) return;
         const video = await resolveVideoMetadata(canonical.url);
+
+        if (
+          video.series &&
+          video.series.episodes.length > 0 &&
+          (video.series.episodes.length > 1 || canonical.isPlaylist)
+        ) {
+          const allowSingleCurrent = !canonical.isPlaylist;
+          const seriesToken = createSeriesSession(
+            video.series,
+            video.permalinkUrl || canonical.url,
+            allowSingleCurrent,
+            ctx.chat.id
+          );
+          const session = pendingSeriesSessions.get(seriesToken)!;
+          const summary = buildSeriesSummaryContent(session, seriesToken);
+
+          await ctx.api
+            .editMessageText(ctx.chat.id, statusMsg.message_id, summary.text, {
+              reply_markup: summary.reply_markup,
+            })
+            .catch(async () => {
+              await ctx.reply(summary.text, {
+                reply_markup: summary.reply_markup,
+              });
+            });
+          return;
+        }
+
         const videoToken = createVideoSession(
           video.permalinkUrl || canonical.url,
           ctx.chat.id
         );
 
         const formatKeyboard = new InlineKeyboard()
-          .text('🎬 MP4 (Vidéo)', `vid_dl:${videoToken}:mp4`)
-          .text('🎵 MP3 (Audio)', `vid_dl:${videoToken}:mp3`);
+          .text('🎵 MP3', `vid_dl:${videoToken}:mp3`)
+          .text('🎬 MP4', `vid_dl:${videoToken}:mp4`);
 
         const details = [
           `🎬 ${video.uploader} — ${video.title}`,
@@ -861,6 +1614,19 @@ export async function startTelegramBot(): Promise<TelegramBotStatus> {
 
   try {
     const bot = await ensureBotInitialized(token);
+    const webAppUrl = resolveWebAppUrl(process.env);
+    if (webAppUrl) {
+      await bot.api
+        .setChatMenuButton({
+          menu_button: {
+            type: 'web_app',
+            text: '✨ Media Center',
+            web_app: { url: webAppUrl },
+          },
+        })
+        .catch(() => {});
+    }
+
     const webhookBase = resolveWebhookBaseUrl(process.env);
 
     if (webhookBase) {

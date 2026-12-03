@@ -107,6 +107,23 @@ export default function App() {
     void fetchHistory();
   }, [fetchBotStatus, fetchHistory]);
 
+  useEffect(() => {
+    const tg = (
+      window as Window & {
+        Telegram?: {
+          WebApp?: {
+            ready?: () => void;
+            expand?: () => void;
+          };
+        };
+      }
+    ).Telegram?.WebApp;
+    if (tg) {
+      tg.ready?.();
+      tg.expand?.();
+    }
+  }, []);
+
   const handleSaveApiBaseUrl = useCallback((nextUrl: string) => {
     setStoredApiBaseUrl(nextUrl);
     setApiBaseUrl(getActiveApiBaseUrl());

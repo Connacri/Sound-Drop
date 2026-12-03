@@ -25,6 +25,7 @@ import {
   formatVideoTelegramCaption,
   getVideoPlatformLabel,
 } from './server/videoMeta.ts';
+import { resolveTikTokSeriesForUrl } from './server/tiktokSeriesService.ts';
 import { downloadVideoMedia } from './server/videoService.ts';
 import {
   getBotStatus,
@@ -444,6 +445,240 @@ async function createApp() {
     }
   });
 
+  const handleVideoSeriesZipDownload = async (
+    req: express.Request,
+    res: express.Response,
+    params: {
+      rawUrl: string;
+      format: 'mp4' | 'mp3';
+      indices?: number[];
+      offset: number;
+      limit: number;
+    }
+  ) => {
+    const validation = parseAndValidateMediaUrl(params.rawUrl);
+    if (!validation.valid || validation.platform !== 'tiktok') {
+      res.status(400).json({
+        error: validation.valid
+          ? 'Le téléchargement de série ZIP est réservé aux séries et playlists TikTok.'
+          : validation.error,
+      });
+      return;
+    }
+
+    let clientClosed = false;
+    req.on('close', () => {
+      clientClosed = true;
+    });
+
+    try {
+      const seriesResult = await resolveTikTokSeriesForUrl(validation.url);
+      const series = seriesResult.series;
+      if (!series || series.episodes.length === 0) {
+        res.status(422).json({
+          error:
+            seriesResult.restrictedDramaError ||
+            'Aucune série TikTok multi-épisodes n’a été détectée pour ce lien.',
+        });
+        return;
+      }
+
+      const selectedSet =
+        params.indices && params.indices.length > 0
+          ? new Set(params.indices.filter((n) => Number.isInteger(n) && n > 0))
+          : null;
+
+      const targetEpisodes = selectedSet
+        ? series.episodes.filter((ep) => selectedSet.has(ep.index))
+        : series.episodes;
+
+      const batch = Number.isFinite(params.limit)
+        ? targetEpisodes.slice(params.offset, params.offset + params.limit)
+        : targetEpisodes.slice(params.offset);
+
+      if (batch.length === 0) {
+        res.status(422).json({
+          error: 'Aucun épisode valide sélectionné pour cette série.',
+        });
+        return;
+      }
+
+      const audioOnly = params.format === 'mp3';
+      const usedNames = new Set<string>();
+      const failedNotes: string[] = [];
+
+      let archive: ZipArchive | null = null;
+      let totalZipBytes = 0;
+      let addedCount = 0;
+
+      for (const ep of batch) {
+        if (clientClosed) break;
+
+        try {
+          const result = await downloadVideoMedia(ep.permalinkUrl, {
+            audioOnly,
+          });
+          if (clientClosed) break;
+
+          if (!archive) {
+            const archiveName = sanitizeArchiveName(
+              `${series.title}_${params.format.toUpperCase()}`
+            );
+            res.setHeader('Content-Type', 'application/zip');
+            res.setHeader(
+              'Content-Disposition',
+              buildContentDisposition(archiveName, false)
+            );
+            res.setHeader('Cache-Control', 'no-store');
+
+            archive = new ZipArchive({ store: true });
+            archive.on('error', (archiveErr: ArchiverError) => {
+              console.error('Series archive stream error:', archiveErr);
+              if (!res.headersSent) {
+                res.status(500).json({ error: 'Erreur lors de la création du ZIP.' });
+              } else {
+                res.end();
+              }
+            });
+            archive.pipe(res);
+          }
+
+          const entryExt: 'mp3' | 'mp4' | 'webm' = audioOnly
+            ? 'mp3'
+            : result.mimeType === 'video/webm'
+              ? 'webm'
+              : 'mp4';
+
+          const entryName = sanitizeZipEntryFilename(
+            series.creator,
+            ep.title,
+            usedNames,
+            ep.episodeNumber ?? ep.index,
+            entryExt
+          );
+          archive.append(result.buffer, { name: entryName });
+          totalZipBytes += result.sizeBytes;
+          addedCount += 1;
+        } catch (epErr) {
+          const reason =
+            epErr instanceof Error ? epErr.message : 'Erreur inconnue';
+          failedNotes.push(
+            `${ep.index}. ${ep.title} : ${reason}`
+          );
+        }
+      }
+
+      if (!archive || addedCount === 0) {
+        if (!res.headersSent) {
+          const detail = failedNotes[0] ? ` (${failedNotes[0]})` : '';
+          res.status(422).json({
+            error: `Aucun épisode sélectionné n’a pu être téléchargé${detail}.`,
+          });
+        }
+        return;
+      }
+
+      const remainingCount = Math.max(
+        0,
+        targetEpisodes.length - (params.offset + batch.length)
+      );
+      if (failedNotes.length > 0 || remainingCount > 0) {
+        const lines = [
+          `Série : ${series.title} (${series.creator})`,
+          `Format : ${params.format.toUpperCase()}`,
+          `Épisodes inclus dans ce ZIP : ${addedCount}/${batch.length}`,
+        ];
+        if (remainingCount > 0) {
+          lines.push(
+            `Épisodes suivants non inclus dans ce lot : ${remainingCount} (offset=${params.offset + batch.length}).`
+          );
+        }
+        if (failedNotes.length > 0) {
+          lines.push('', 'Épisodes ignorés ou protégés :', ...failedNotes);
+        }
+        archive.append(Buffer.from(lines.join('\n'), 'utf8'), {
+          name: '_RESUME_SERIE.txt',
+        });
+      }
+
+      await archive.finalize();
+
+      addExtractionRecord({
+        source: 'web',
+        status: 'success',
+        url: series.seriesUrl || validation.url,
+        title: `Série : ${series.title} (${addedCount} ${params.format.toUpperCase()})`,
+        artist: series.creator,
+        durationMs: 0,
+        sizeBytes: totalZipBytes,
+        artworkUrl: series.coverUrl,
+        errorMessage: null,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Erreur lors du téléchargement de la série.';
+      if (!res.headersSent) {
+        res.status(422).json({ error: message });
+      } else {
+        res.end();
+      }
+    }
+  };
+
+  app.get('/api/video/series/download', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const format = req.query.format === 'mp3' ? 'mp3' : 'mp4';
+    const rawOffset = Number(req.query.offset);
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      Number.isInteger(rawLimit) && rawLimit > 0
+        ? rawLimit
+        : Number.POSITIVE_INFINITY;
+    const rawIndices =
+      typeof req.query.indices === 'string' && req.query.indices.trim()
+        ? req.query.indices
+            .split(',')
+            .map((part) => Number.parseInt(part.trim(), 10))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        : undefined;
+
+    await handleVideoSeriesZipDownload(req, res, {
+      rawUrl,
+      format,
+      indices: rawIndices,
+      offset,
+      limit,
+    });
+  });
+
+  app.post('/api/video/series/download', async (req, res) => {
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
+    const format = req.body?.format === 'mp3' ? 'mp3' : 'mp4';
+    const rawOffset = Number(req.body?.offset);
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    const rawLimit = Number(req.body?.limit);
+    const limit =
+      Number.isInteger(rawLimit) && rawLimit > 0
+        ? rawLimit
+        : Number.POSITIVE_INFINITY;
+    const rawIndices = Array.isArray(req.body?.indices)
+      ? (req.body.indices as unknown[])
+          .map((item) => Number(item))
+          .filter((n) => Number.isInteger(n) && n > 0)
+      : undefined;
+
+    await handleVideoSeriesZipDownload(req, res, {
+      rawUrl,
+      format,
+      indices: rawIndices,
+      offset,
+      limit,
+    });
+  });
+
   app.post('/api/simulator/message', async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!rawText) {
@@ -502,9 +737,14 @@ async function createApp() {
           errorMessage: null,
         });
 
+        const baseCaption = formatVideoTelegramCaption(video);
+        const seriesCaption = video.series
+          ? `📚 Série détectée : « ${video.series.title} » (${video.series.totalEpisodes} épisodes)\n\n${baseCaption}`
+          : baseCaption;
+
         res.json({
           kind: 'video',
-          replyText: formatVideoTelegramCaption(video),
+          replyText: seriesCaption,
           video,
         });
         return;

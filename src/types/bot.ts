@@ -31,6 +31,31 @@ export interface ResolvedTrack {
   sourcePlatform?: 'soundcloud' | 'spotify';
 }
 
+export interface VideoSeriesEpisode {
+  index: number;
+  id: string;
+  title: string;
+  durationMs: number;
+  permalinkUrl: string;
+  thumbnailUrl: string | null;
+  episodeNumber: number | null;
+  isCurrentEpisode: boolean;
+  isPreviewOnly?: boolean;
+}
+
+export interface VideoSeriesInfo {
+  id: string;
+  title: string;
+  creator: string;
+  creatorHandle: string | null;
+  seriesUrl: string;
+  coverUrl: string | null;
+  kind: 'tiktok_playlist' | 'tiktok_drama';
+  totalEpisodes: number;
+  currentEpisodeIndex: number | null;
+  episodes: VideoSeriesEpisode[];
+}
+
 export interface ResolvedVideo {
   id: string;
   title: string;
@@ -43,6 +68,7 @@ export interface ResolvedVideo {
   resolutionLabel: string;
   formatLabel: string;
   filesizeApproxBytes: number | null;
+  series?: VideoSeriesInfo;
 }
 
 export interface PlaylistTrackItem {

@@ -21,6 +21,8 @@ export interface ValidatedTrackUrl {
   spotifyResourceType?: SpotifyResourceType;
   spotifyId?: string;
   youtubeVideoId?: string;
+  tiktokResourceType?: 'video' | 'playlist' | 'collection' | 'shortdrama';
+  tiktokSeriesId?: string;
 }
 
 export interface InvalidTrackUrl {
@@ -419,7 +421,54 @@ function validateTikTokUrl(
       isShortLink: true,
       isPlaylist: false,
       host,
+      tiktokResourceType: 'video',
     };
+  }
+
+  // TikTok Short Drama URL: /shortdrama/episode/<dramaId>/<epNum> or /shortdrama/<dramaId>
+  if (pathSegments[0]?.toLowerCase() === 'shortdrama') {
+    const rawDramaSlug =
+      pathSegments[1]?.toLowerCase() === 'episode' ? pathSegments[2] : pathSegments[1];
+    const dramaIdMatch = rawDramaSlug?.match(/(\d{6,25})$/);
+    if (dramaIdMatch) {
+      return {
+        valid: true,
+        platform: 'tiktok',
+        mediaCategory: 'video',
+        url: normalized.toString(),
+        originalUrl,
+        isShortLink: false,
+        isPlaylist: true,
+        host: 'www.tiktok.com',
+        tiktokResourceType: 'shortdrama',
+        tiktokSeriesId: dramaIdMatch[1],
+      };
+    }
+  }
+
+  // TikTok Creator Playlist / Collection URL: /@user/playlist/<name>-<id> or /@user/collection/<name>-<id>
+  if (
+    pathSegments.length >= 3 &&
+    pathSegments[0].startsWith('@') &&
+    (pathSegments[1] === 'playlist' || pathSegments[1] === 'collection')
+  ) {
+    const idMatch = pathSegments[2].match(/(\d{6,25})$/);
+    if (idMatch) {
+      const resourceType =
+        pathSegments[1] === 'collection' ? 'collection' : 'playlist';
+      return {
+        valid: true,
+        platform: 'tiktok',
+        mediaCategory: 'video',
+        url: `https://www.tiktok.com/${pathSegments[0]}/${resourceType}/${pathSegments[2]}`,
+        originalUrl,
+        isShortLink: false,
+        isPlaylist: true,
+        host: 'www.tiktok.com',
+        tiktokResourceType: resourceType,
+        tiktokSeriesId: idMatch[1],
+      };
+    }
   }
 
   const isVideoPath =
@@ -431,7 +480,7 @@ function validateTikTokUrl(
     return {
       valid: false,
       error:
-        'Lien TikTok incomplet. Veuillez envoyer le lien direct d’une vidéo TikTok (/@compte/video/... ou vm.tiktok.com/...).',
+        'Lien TikTok incomplet. Envoyez le lien d’une vidéo, d’un épisode ou d’une playlist/série TikTok (/@compte/video/..., /@compte/playlist/... ou vm.tiktok.com/...).',
     };
   }
 
@@ -444,6 +493,7 @@ function validateTikTokUrl(
     isShortLink: false,
     isPlaylist: false,
     host: 'www.tiktok.com',
+    tiktokResourceType: 'video',
   };
 }
 
@@ -731,7 +781,12 @@ export function describeDetectedMediaUrl(
         return {
           platform: 'tiktok',
           kind: 'video',
-          label: 'Vidéo TikTok détectée',
+          label:
+            parsed.tiktokResourceType === 'playlist' ||
+            parsed.tiktokResourceType === 'collection' ||
+            parsed.tiktokResourceType === 'shortdrama'
+              ? 'Série / Playlist TikTok détectée'
+              : 'Vidéo TikTok détectée (détection auto de série)',
         };
       case 'instagram':
         return {
@@ -838,22 +893,25 @@ export function sanitizeZipEntryFilename(
   artist: string,
   title: string,
   usedNames: Set<string>,
-  indexPrefix?: number
+  indexPrefix?: number,
+  ext: 'mp3' | 'mp4' | 'webm' = 'mp3'
 ): string {
-  const rawName = sanitizeDownloadFilename(artist, title)
-    .replace(/\.mp3$/i, '')
+  const rawName = sanitizeDownloadFilename(artist, title, ext)
+    .replace(new RegExp(`\\.${ext}$`, 'i'), '')
     .replace(/\.\.+/g, '.')
     .trim();
   const prefix =
     typeof indexPrefix === 'number' && indexPrefix > 0
       ? `${String(indexPrefix).padStart(2, '0')} - `
       : '';
-  const base = `${prefix}${rawName || 'morceau'}`.slice(0, 120).trim();
+  const base = `${prefix}${rawName || (ext === 'mp3' ? 'morceau' : 'episode')}`
+    .slice(0, 120)
+    .trim();
 
-  let candidate = `${base}.mp3`;
+  let candidate = `${base}.${ext}`;
   let counter = 2;
   while (usedNames.has(candidate.toLowerCase())) {
-    candidate = `${base.slice(0, 112)} (${counter}).mp3`;
+    candidate = `${base.slice(0, 112)} (${counter}).${ext}`;
     counter += 1;
   }
   usedNames.add(candidate.toLowerCase());

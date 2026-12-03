@@ -215,7 +215,7 @@ test('describeDetectedMediaUrl detects SoundCloud and Spotify tracks, playlists,
   );
   assert.equal(
     describeDetectedMediaUrl('https://www.tiktok.com/@tiktok/video/7106594312292453675')?.label,
-    'Vidéo TikTok détectée'
+    'Vidéo TikTok détectée (détection auto de série)'
   );
   assert.equal(
     describeDetectedMediaUrl('https://www.instagram.com/reel/C8abc12345/?igsh=xyz')?.label,
@@ -295,5 +295,43 @@ test('parseAndValidateMediaUrl accepts arbitrary public video domains while bloc
   assert.equal(parseAndValidateMediaUrl('http://redis:6379/').valid, false);
   assert.equal(parseAndValidateMediaUrl('https://intranet.internal/video').valid, false);
   assert.equal(parseAndValidateMediaUrl('javascript:alert(1)').valid, false);
+});
+
+test('parseAndValidateMediaUrl validates TikTok playlists, collections, and short dramas with MP4 ZIP naming', () => {
+  const ttPlaylist = parseAndValidateMediaUrl(
+    'https://www.tiktok.com/@gordonramsayofficial/playlist/Recipes-6953995001084922630'
+  );
+  assert.equal(ttPlaylist.valid, true);
+  if (ttPlaylist.valid) {
+    assert.equal(ttPlaylist.platform, 'tiktok');
+    assert.equal(ttPlaylist.mediaCategory, 'video');
+    assert.equal(ttPlaylist.isPlaylist, true);
+    assert.equal(ttPlaylist.tiktokResourceType, 'playlist');
+    assert.equal(ttPlaylist.tiktokSeriesId, '6953995001084922630');
+  }
+
+  const ttDrama = parseAndValidateMediaUrl(
+    'https://www.tiktok.com/shortdrama/episode/7711549754160845825/1'
+  );
+  assert.equal(ttDrama.valid, true);
+  if (ttDrama.valid) {
+    assert.equal(ttDrama.platform, 'tiktok');
+    assert.equal(ttDrama.isPlaylist, true);
+    assert.equal(ttDrama.tiktokResourceType, 'shortdrama');
+    assert.equal(ttDrama.tiktokSeriesId, '7711549754160845825');
+  }
+
+  assert.equal(
+    describeDetectedMediaUrl(
+      'https://www.tiktok.com/@gordonramsayofficial/playlist/Recipes-6953995001084922630'
+    )?.label,
+    'Série / Playlist TikTok détectée'
+  );
+
+  const used = new Set<string>();
+  const ep1 = sanitizeZipEntryFilename('Chef', 'Episode 1', used, 1, 'mp4');
+  const ep2 = sanitizeZipEntryFilename('Chef', 'Episode 1', used, 1, 'mp4');
+  assert.equal(ep1, '01 - Chef - Episode 1.mp4');
+  assert.equal(ep2, '01 - Chef - Episode 1 (2).mp4');
 });
 

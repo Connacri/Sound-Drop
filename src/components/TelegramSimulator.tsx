@@ -3,6 +3,7 @@ import {
   Download,
   Film,
   FolderArchive,
+  Layers,
   Loader2,
   Music,
   RotateCcw,
@@ -40,6 +41,17 @@ export function TelegramSimulator({
   const [selectedVideoFormats, setSelectedVideoFormats] = useState<
     Record<string, 'mp4' | 'mp3'>
   >({});
+  const [seriesPickerOpen, setSeriesPickerOpen] = useState<
+    Record<string, boolean>
+  >({});
+  const [seriesPages, setSeriesPages] = useState<Record<string, number>>({});
+  const [seriesSelections, setSeriesSelections] = useState<
+    Record<string, number[]>
+  >({});
+  const [seriesDownloadingMsg, setSeriesDownloadingMsg] = useState<
+    string | null
+  >(null);
+  const [seriesErrors, setSeriesErrors] = useState<Record<string, string>>({});
   const threadContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -59,6 +71,55 @@ export function TelegramSimulator({
     if (!text || isSending) return;
     setDraft('');
     await onSendMessage(text);
+  };
+
+  const handleDownloadSimSeriesZip = async (
+    msgId: string,
+    seriesUrl: string,
+    seriesTitle: string,
+    format: 'mp4' | 'mp3',
+    indices: number[]
+  ) => {
+    if (indices.length === 0 || seriesDownloadingMsg) return;
+    setSeriesErrors((prev) => ({ ...prev, [msgId]: '' }));
+    setSeriesDownloadingMsg(msgId);
+    try {
+      const res = await fetch(
+        buildApiUrl('/api/video/series/download', apiBaseUrl),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: seriesUrl, format, indices }),
+        }
+      );
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(
+          errBody.error || 'Impossible de préparer le ZIP des épisodes choisis.'
+        );
+      }
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = `${seriesTitle}_${format.toUpperCase()}.zip`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+    } catch (err) {
+      setSeriesErrors((prev) => ({
+        ...prev,
+        [msgId]:
+          err instanceof Error
+            ? err.message
+            : 'Erreur lors du téléchargement de la sélection.',
+      }));
+    } finally {
+      setSeriesDownloadingMsg(null);
+    }
   };
 
   return (
@@ -282,6 +343,280 @@ export function TelegramSimulator({
                         </div>
                       </>
                     )}
+
+                    {msg.video.series && msg.video.series.episodes.length > 0 && (() => {
+                      const series = msg.video.series;
+                      const isPickerOpen = Boolean(seriesPickerOpen[msg.id]);
+                      const page = seriesPages[msg.id] ?? 0;
+                      const pageSize = 20;
+                      const start = page * pageSize;
+                      const pageEpisodes = series.episodes.slice(start, start + pageSize);
+                      const end = start + pageEpisodes.length;
+                      const remaining = Math.max(0, series.episodes.length - end);
+                      const nextCount = Math.min(pageSize, remaining);
+                      const defaultSelection = series.currentEpisodeIndex
+                        ? [series.currentEpisodeIndex]
+                        : [];
+                      const selectedIndices =
+                        seriesSelections[msg.id] ?? defaultSelection;
+                      const targetSeriesUrl =
+                        series.seriesUrl || msg.video.permalinkUrl;
+                      const isZipLoading = seriesDownloadingMsg === msg.id;
+                      const simSeriesError = seriesErrors[msg.id];
+
+                      return (
+                        <div className="space-y-2.5 border-t border-[#F0EEE9] pt-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+                              <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span className="truncate">
+                                Série : {series.title} ({series.episodes.length} ép.)
+                              </span>
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <a
+                              href={buildApiUrl(
+                                `/api/video/series/download?url=${encodeURIComponent(
+                                  targetSeriesUrl
+                                )}&format=mp4`,
+                                apiBaseUrl
+                              )}
+                              download
+                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#0284C7]/10 px-2.5 py-2 text-[11px] font-semibold text-[#0284C7] hover:bg-[#0284C7]/20"
+                            >
+                              <FolderArchive className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Toute la série (MP4)</span>
+                            </a>
+                            <a
+                              href={buildApiUrl(
+                                `/api/video/series/download?url=${encodeURIComponent(
+                                  targetSeriesUrl
+                                )}&format=mp3`,
+                                apiBaseUrl
+                              )}
+                              download
+                              className="inline-flex items-center justify-center gap-1 rounded-lg bg-[#D43E00]/10 px-2.5 py-2 text-[11px] font-semibold text-[#D43E00] hover:bg-[#D43E00]/20"
+                            >
+                              <FolderArchive className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Toute la série (MP3)</span>
+                            </a>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSeriesPickerOpen((prev) => ({
+                                ...prev,
+                                [msg.id]: !prev[msg.id],
+                              }))
+                            }
+                            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3 py-2 text-xs font-semibold text-[#161615] hover:bg-[#F2F0EC]"
+                          >
+                            <span>
+                              {isPickerOpen
+                                ? 'Masquer la sélection d’épisodes'
+                                : `☑️ Choisir des épisodes (${series.episodes.length})`}
+                            </span>
+                          </button>
+
+                          {isPickerOpen && (
+                            <div className="space-y-2 rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-2.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSeriesSelections((prev) => ({
+                                        ...prev,
+                                        [msg.id]: series.episodes.map(
+                                          (ep) => ep.index
+                                        ),
+                                      }))
+                                    }
+                                    className="font-semibold text-[#15803D] hover:underline"
+                                  >
+                                    Tout cocher
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setSeriesSelections((prev) => ({
+                                        ...prev,
+                                        [msg.id]: [],
+                                      }))
+                                    }
+                                    className="text-[#63605A] hover:underline"
+                                  >
+                                    Tout décocher
+                                  </button>
+                                </div>
+                                <span className="font-mono text-[#63605A]">
+                                  {selectedIndices.length}/{series.episodes.length}
+                                </span>
+                              </div>
+
+                              <div className="max-h-48 space-y-1 overflow-y-auto rounded bg-white p-2">
+                                {pageEpisodes.map((ep) => {
+                                  const checked = selectedIndices.includes(ep.index);
+                                  const epNum = ep.episodeNumber ?? ep.index;
+                                  return (
+                                    <div
+                                      key={`${ep.index}-${ep.id}`}
+                                      className="flex items-center justify-between gap-2 text-[11px]"
+                                    >
+                                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5">
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={() =>
+                                            setSeriesSelections((prev) => {
+                                              const current =
+                                                prev[msg.id] ?? defaultSelection;
+                                              const next = current.includes(ep.index)
+                                                ? current.filter((i) => i !== ep.index)
+                                                : [...current, ep.index].sort(
+                                                    (a, b) => a - b
+                                                  );
+                                              return { ...prev, [msg.id]: next };
+                                            })
+                                          }
+                                          className="accent-[#D43E00]"
+                                        />
+                                        <span className="truncate text-[#161615]">
+                                          <span className="font-mono text-[#8A867E]">
+                                            {String(epNum).padStart(2, '0')}.
+                                          </span>{' '}
+                                          {ep.title}
+                                        </span>
+                                      </label>
+                                      <div className="flex shrink-0 items-center gap-1.5">
+                                        <a
+                                          href={buildApiUrl(
+                                            `/api/video/download?url=${encodeURIComponent(
+                                              ep.permalinkUrl
+                                            )}`,
+                                            apiBaseUrl
+                                          )}
+                                          download
+                                          className="font-semibold text-[#0284C7] hover:underline"
+                                        >
+                                          MP4
+                                        </a>
+                                        <a
+                                          href={buildApiUrl(
+                                            `/api/video/download?url=${encodeURIComponent(
+                                              ep.permalinkUrl
+                                            )}&audio=1`,
+                                            apiBaseUrl
+                                          )}
+                                          download
+                                          className="font-semibold text-[#D43E00] hover:underline"
+                                        >
+                                          MP3
+                                        </a>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+
+                              {(page > 0 || remaining > 0) && (
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  {page > 0 ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSeriesPages((prev) => ({
+                                          ...prev,
+                                          [msg.id]: Math.max(0, page - 1),
+                                        }))
+                                      }
+                                      className="font-medium text-[#161615] hover:underline"
+                                    >
+                                      ◀️ 20 préc.
+                                    </button>
+                                  ) : (
+                                    <span />
+                                  )}
+                                  {remaining > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setSeriesPages((prev) => ({
+                                          ...prev,
+                                          [msg.id]: page + 1,
+                                        }))
+                                      }
+                                      className="font-semibold text-[#0284C7] hover:underline"
+                                    >
+                                      ▶️ {nextCount} suivants ({end + 1}–
+                                      {end + nextCount})
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+
+                              {simSeriesError && (
+                                <p className="text-[11px] text-[#B91C1C]">
+                                  {simSeriesError}
+                                </p>
+                              )}
+
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    selectedIndices.length === 0 || isZipLoading
+                                  }
+                                  onClick={() =>
+                                    void handleDownloadSimSeriesZip(
+                                      msg.id,
+                                      targetSeriesUrl,
+                                      series.title,
+                                      'mp4',
+                                      selectedIndices
+                                    )
+                                  }
+                                  className="inline-flex items-center justify-center gap-1 rounded-md bg-[#0284C7] px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0369A1] disabled:opacity-50"
+                                >
+                                  {isZipLoading ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : null}
+                                  <span>
+                                    ZIP MP4 ({selectedIndices.length})
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={
+                                    selectedIndices.length === 0 || isZipLoading
+                                  }
+                                  onClick={() =>
+                                    void handleDownloadSimSeriesZip(
+                                      msg.id,
+                                      targetSeriesUrl,
+                                      series.title,
+                                      'mp3',
+                                      selectedIndices
+                                    )
+                                  }
+                                  className="inline-flex items-center justify-center gap-1 rounded-md bg-[#D43E00] px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-[#B83600] disabled:opacity-50"
+                                >
+                                  {isZipLoading ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : null}
+                                  <span>
+                                    ZIP MP3 ({selectedIndices.length})
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                   );
                 })() : msg.playlist ? (() => {
@@ -550,6 +885,18 @@ export function TelegramSimulator({
             className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#1D4ED8] hover:bg-[#F2F0EC] disabled:opacity-50"
           >
             Vidéo TikTok
+          </button>
+          <button
+            type="button"
+            disabled={isSending}
+            onClick={() =>
+              void onSendMessage(
+                'https://www.tiktok.com/@gordonramsayofficial/video/6965506622420471045'
+              )
+            }
+            className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#1D4ED8] hover:bg-[#F2F0EC] disabled:opacity-50"
+          >
+            Série TikTok
           </button>
           <button
             type="button"

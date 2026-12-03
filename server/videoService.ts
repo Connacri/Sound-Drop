@@ -13,6 +13,7 @@ import {
 } from '../src/lib/soundcloudUrl.ts';
 import type { ResolvedVideo } from '../src/types/bot.ts';
 import { TELEGRAM_MAX_AUDIO_BYTES } from './soundcloud.ts';
+import { resolveTikTokSeriesForUrl } from './tiktokSeriesService.ts';
 import { mapYtDlpErrorToFrench, parseYtDlpVideoJson } from './videoMeta.ts';
 
 const execFileAsync = promisify(execFile);
@@ -122,6 +123,8 @@ async function prepareOptionalCookies(tmpDir: string): Promise<string | null> {
 function validateVideoInput(rawInput: string): {
   url: string;
   platform: VideoPlatform;
+  isShortLink: boolean;
+  tiktokResourceType?: 'video' | 'playlist' | 'collection' | 'shortdrama';
 } {
   const validated = parseAndValidateMediaUrl(rawInput);
   if (!validated.valid) {
@@ -132,7 +135,12 @@ function validateVideoInput(rawInput: string): {
       'Ce lien correspond à un flux audio SoundCloud ou Spotify.'
     );
   }
-  return { url: validated.url, platform: validated.platform };
+  return {
+    url: validated.url,
+    platform: validated.platform,
+    isShortLink: validated.isShortLink,
+    tiktokResourceType: validated.tiktokResourceType,
+  };
 }
 
 async function assertPublicDnsResolution(targetUrl: string): Promise<void> {
@@ -176,7 +184,7 @@ function extractStderrMessage(err: unknown): string {
 export async function resolveVideoMetadata(
   rawInput: string
 ): Promise<ResolvedVideo> {
-  const { url, platform } = validateVideoInput(rawInput);
+  const { url, platform, tiktokResourceType } = validateVideoInput(rawInput);
   await assertPublicDnsResolution(url);
   const now = Date.now();
   const cached = metaCache.get(url);
@@ -192,6 +200,29 @@ export async function resolveVideoMetadata(
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sounddrop-vmeta-'));
 
     try {
+      const seriesResult =
+        platform === 'tiktok' ? await resolveTikTokSeriesForUrl(url) : null;
+
+      // Direct TikTok playlist/collection/shortdrama link: return series + first episode immediately
+      if (
+        seriesResult?.series &&
+        seriesResult.fallbackVideoMeta &&
+        tiktokResourceType &&
+        tiktokResourceType !== 'video'
+      ) {
+        metaCache.set(url, {
+          expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
+          video: seriesResult.fallbackVideoMeta,
+        });
+        return seriesResult.fallbackVideoMeta;
+      }
+
+      const targetUrl = seriesResult?.resolvedCanonicalUrl || url;
+      if (targetUrl !== url) {
+        validateVideoInput(targetUrl);
+        await assertPublicDnsResolution(targetUrl);
+      }
+
       const cookiePath = await prepareOptionalCookies(tmpDir);
       const args = [
         '--dump-single-json',
@@ -202,10 +233,11 @@ export async function resolveVideoMetadata(
         `node:${process.execPath}`,
         ...(cookiePath ? ['--cookies', cookiePath] : []),
         '--',
-        url,
+        targetUrl,
       ];
 
       let stdout = '';
+      let ytDlpError: string | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           const execRes = await execFileAsync(ytDlpBin, args, {
@@ -213,6 +245,7 @@ export async function resolveVideoMetadata(
             maxBuffer: 10 * 1024 * 1024,
           });
           stdout = execRes.stdout;
+          ytDlpError = null;
           break;
         } catch (err) {
           const errText = extractStderrMessage(err);
@@ -224,12 +257,31 @@ export async function resolveVideoMetadata(
             await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
             continue;
           }
-          throw new Error(mapYtDlpErrorToFrench(errText, platform));
+          ytDlpError = mapYtDlpErrorToFrench(errText, platform);
+          break;
         }
       }
 
+      if (ytDlpError) {
+        if (seriesResult?.series && seriesResult.fallbackVideoMeta) {
+          metaCache.set(url, {
+            expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
+            video: seriesResult.fallbackVideoMeta,
+          });
+          return seriesResult.fallbackVideoMeta;
+        }
+        if (seriesResult?.restrictedDramaError) {
+          throw new Error(seriesResult.restrictedDramaError);
+        }
+        throw new Error(ytDlpError);
+      }
+
       const parsed = JSON.parse(stdout) as Record<string, unknown>;
-      const video = parseYtDlpVideoJson(parsed, platform, url);
+      const video = parseYtDlpVideoJson(parsed, platform, targetUrl);
+      if (seriesResult?.series) {
+        video.series = seriesResult.series;
+      }
+
       metaCache.set(url, { expiresAt: Date.now() + VIDEO_CACHE_TTL_MS, video });
       while (metaCache.size > 16) {
         const oldestKey = metaCache.keys().next().value;
@@ -260,8 +312,31 @@ export async function downloadVideoMedia(
   rawInput: string,
   options: { audioOnly?: boolean; telegramTarget?: boolean } = {}
 ): Promise<DownloadedVideoResult> {
-  const { url, platform } = validateVideoInput(rawInput);
-  await assertPublicDnsResolution(url);
+  const validatedInput = validateVideoInput(rawInput);
+  let targetUrl = validatedInput.url;
+  const platform = validatedInput.platform;
+
+  if (
+    platform === 'tiktok' &&
+    (validatedInput.isShortLink ||
+      (validatedInput.tiktokResourceType &&
+        validatedInput.tiktokResourceType !== 'video'))
+  ) {
+    const resolved = await resolveTikTokSeriesForUrl(validatedInput.url);
+    if (
+      validatedInput.tiktokResourceType &&
+      validatedInput.tiktokResourceType !== 'video' &&
+      resolved.series?.episodes[0]?.permalinkUrl
+    ) {
+      targetUrl = resolved.series.episodes[0].permalinkUrl;
+    } else if (resolved.resolvedCanonicalUrl) {
+      targetUrl = resolved.resolvedCanonicalUrl;
+    }
+    validateVideoInput(targetUrl);
+  }
+
+  await assertPublicDnsResolution(targetUrl);
+  const url = targetUrl;
   const audioOnly = Boolean(options.audioOnly);
   const telegramTarget = Boolean(options.telegramTarget);
   const cacheKey = `${url}|audio=${audioOnly}|tg=${telegramTarget}`;

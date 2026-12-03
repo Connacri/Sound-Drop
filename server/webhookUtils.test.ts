@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   deriveWebhookSecret,
   isValidWebhookSecretHeader,
+  resolveWebAppUrl,
   resolveWebhookBaseUrl,
   UpdateDeduplicator,
 } from './webhookUtils.ts';
@@ -34,6 +35,39 @@ test('resolveWebhookBaseUrl prefers explicit HTTPS TELEGRAM_WEBHOOK_URL then REN
     resolveWebhookBaseUrl({
       RENDER_EXTERNAL_URL: 'https://sounddrop.onrender.com',
       TELEGRAM_MODE: 'polling',
+    }),
+    null
+  );
+});
+
+test('resolveWebAppUrl selects first valid HTTPS URL across TELEGRAM_WEBAPP_URL, TELEGRAM_WEBHOOK_URL, and RENDER_EXTERNAL_URL', () => {
+  assert.equal(
+    resolveWebAppUrl({
+      TELEGRAM_WEBAPP_URL: 'https://miniapp.example.com/',
+      TELEGRAM_WEBHOOK_URL: 'https://bot.example.com',
+      RENDER_EXTERNAL_URL: 'https://sounddrop.onrender.com',
+    }),
+    'https://miniapp.example.com'
+  );
+
+  assert.equal(
+    resolveWebAppUrl({
+      TELEGRAM_WEBAPP_URL: 'http://localhost:3000',
+      TELEGRAM_WEBHOOK_URL: 'https://bot.example.com/app/',
+    }),
+    'https://bot.example.com/app'
+  );
+
+  assert.equal(
+    resolveWebAppUrl({
+      RENDER_EXTERNAL_URL: 'https://sounddrop.onrender.com/?foo=bar#hash',
+    }),
+    'https://sounddrop.onrender.com'
+  );
+
+  assert.equal(
+    resolveWebAppUrl({
+      TELEGRAM_WEBAPP_URL: 'http://127.0.0.1:3000',
     }),
     null
   );

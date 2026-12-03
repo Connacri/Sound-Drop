@@ -25,6 +25,33 @@ export function resolveWebhookBaseUrl(env: {
   }
 }
 
+export function resolveWebAppUrl(env: {
+  TELEGRAM_WEBAPP_URL?: string;
+  TELEGRAM_WEBHOOK_URL?: string;
+  RENDER_EXTERNAL_URL?: string;
+}): string | null {
+  const candidates = [
+    env.TELEGRAM_WEBAPP_URL?.trim(),
+    env.TELEGRAM_WEBHOOK_URL?.trim(),
+    env.RENDER_EXTERNAL_URL?.trim(),
+  ];
+
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'https:') continue;
+      parsed.pathname = parsed.pathname.replace(/\/+$/, '');
+      parsed.search = '';
+      parsed.hash = '';
+      return parsed.toString().replace(/\/+$/, '');
+    } catch {
+      // Try next candidate
+    }
+  }
+  return null;
+}
+
 const TELEGRAM_SAFE_SECRET_REGEX = /^[A-Za-z0-9_-]{8,256}$/;
 
 export function deriveWebhookSecret(

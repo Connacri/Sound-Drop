@@ -1,16 +1,23 @@
 import {
   AlertCircle,
+  CheckSquare,
   Download,
   ExternalLink,
   Film,
   FolderArchive,
+  Headphones,
+  Layers,
+  ListMusic,
   Loader2,
   MessageSquare,
   Music,
   Play,
   Send,
+  Sparkles,
+  Square,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { motion } from 'motion/react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { buildApiUrl } from '../lib/apiConfig.ts';
 import {
   describeDetectedMediaUrl,
@@ -53,6 +60,8 @@ const SP_PLAYLIST_EXAMPLE_URL =
   'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M';
 const TIKTOK_EXAMPLE_URL =
   'https://www.tiktok.com/@tiktok/video/7106594312292453675';
+const TIKTOK_SERIES_EXAMPLE_URL =
+  'https://www.tiktok.com/@gordonramsayofficial/video/6965506622420471045';
 const FACEBOOK_EXAMPLE_URL =
   'https://www.facebook.com/watch/?v=10153231379946729';
 
@@ -110,6 +119,11 @@ export function ExtractorWorkspace({
     useState<PlaylistTrackItem | null>(null);
   const [playlistBatchIndex, setPlaylistBatchIndex] = useState(0);
   const [videoFormat, setVideoFormat] = useState<'mp4' | 'mp3'>('mp4');
+  const [seriesBatchIndex, setSeriesBatchIndex] = useState(0);
+  const [selectedSeriesIndices, setSelectedSeriesIndices] = useState<number[]>([]);
+  const [isDownloadingSeriesZip, setIsDownloadingSeriesZip] = useState(false);
+  const [seriesZipError, setSeriesZipError] = useState<string | null>(null);
+  const urlInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setPlaylistBatchIndex(0);
@@ -118,7 +132,15 @@ export function ExtractorWorkspace({
 
   useEffect(() => {
     setVideoFormat('mp4');
-  }, [resolvedVideo?.id, resolvedVideo?.permalinkUrl]);
+    setSeriesBatchIndex(0);
+    setSeriesZipError(null);
+    if (resolvedVideo?.series) {
+      const currentIdx = resolvedVideo.series.currentEpisodeIndex;
+      setSelectedSeriesIndices(currentIdx ? [currentIdx] : []);
+    } else {
+      setSelectedSeriesIndices([]);
+    }
+  }, [resolvedVideo?.id, resolvedVideo?.permalinkUrl, resolvedVideo?.series?.id]);
 
   const activeError = localError || errorMessage;
   const detectedHint = describeDetectedMediaUrl(urlInput);
@@ -195,6 +217,117 @@ export function ExtractorWorkspace({
         apiBaseUrl
       )
     : undefined;
+
+  const activeSeries = resolvedVideo?.series;
+  const totalSeriesEpisodes = activeSeries?.episodes.length ?? 0;
+  const seriesBatchStart = seriesBatchIndex * PLAYLIST_BATCH_SIZE;
+  const seriesBatchEnd = Math.min(
+    seriesBatchStart + PLAYLIST_BATCH_SIZE,
+    totalSeriesEpisodes
+  );
+  const visibleSeriesEpisodes = activeSeries
+    ? activeSeries.episodes.slice(seriesBatchStart, seriesBatchEnd)
+    : [];
+  const hasNextSeriesBatch = seriesBatchEnd < totalSeriesEpisodes;
+  const nextSeriesBatchCount = Math.min(
+    PLAYLIST_BATCH_SIZE,
+    Math.max(0, totalSeriesEpisodes - seriesBatchEnd)
+  );
+  const nextSeriesBatchEnd = seriesBatchEnd + nextSeriesBatchCount;
+  const seriesTargetUrl =
+    activeSeries?.seriesUrl || resolvedVideo?.permalinkUrl || '';
+
+  const fullSeriesZipHref = activeSeries
+    ? buildApiUrl(
+        `/api/video/series/download?url=${encodeURIComponent(
+          seriesTargetUrl
+        )}&format=${videoFormat}`,
+        apiBaseUrl
+      )
+    : '#';
+
+  const currentSeriesBatchZipHref = activeSeries
+    ? buildApiUrl(
+        `/api/video/series/download?url=${encodeURIComponent(
+          seriesTargetUrl
+        )}&format=${videoFormat}&offset=${seriesBatchStart}&limit=${PLAYLIST_BATCH_SIZE}`,
+        apiBaseUrl
+      )
+    : '#';
+
+  const handleToggleSeriesEpisode = (epIndex: number) => {
+    setSelectedSeriesIndices((prev) =>
+      prev.includes(epIndex)
+        ? prev.filter((idx) => idx !== epIndex)
+        : [...prev, epIndex].sort((a, b) => a - b)
+    );
+  };
+
+  const handleSelectAllSeriesEpisodes = () => {
+    if (!activeSeries) return;
+    setSelectedSeriesIndices(activeSeries.episodes.map((ep) => ep.index));
+  };
+
+  const handleClearSeriesEpisodes = () => {
+    setSelectedSeriesIndices([]);
+  };
+
+  const handleDownloadSelectedSeriesZip = async () => {
+    if (!activeSeries || selectedSeriesIndices.length === 0 || isDownloadingSeriesZip) {
+      return;
+    }
+    setSeriesZipError(null);
+    setIsDownloadingSeriesZip(true);
+
+    try {
+      const res = await fetch(
+        buildApiUrl('/api/video/series/download', apiBaseUrl),
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            url: seriesTargetUrl,
+            format: videoFormat,
+            indices: selectedSeriesIndices,
+          }),
+        }
+      );
+
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          errBody.error ||
+            'Impossible de créer le ZIP pour les épisodes sélectionnés.'
+        );
+      }
+
+      const blob = await res.blob();
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const utfMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+      const asciiMatch = disposition.match(/filename="([^"]+)"/i);
+      const filename = utfMatch?.[1]
+        ? decodeURIComponent(utfMatch[1])
+        : asciiMatch?.[1] || `${activeSeries.title}_${videoFormat.toUpperCase()}.zip`;
+
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = objectUrl;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 15000);
+      onDownloadTriggered();
+    } catch (err) {
+      setSeriesZipError(
+        err instanceof Error
+          ? err.message
+          : 'Erreur lors du téléchargement des épisodes sélectionnés.'
+      );
+    } finally {
+      setIsDownloadingSeriesZip(false);
+    }
+  };
 
   const previewTrack: ResolvedTrack = resolvedTrack ?? {
     id: 293,
@@ -276,7 +409,78 @@ export function ExtractorWorkspace({
             Instagram et tout site web public en MP4.
           </p>
 
-          <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
+          <div className="mt-5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <motion.button
+              type="button"
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => {
+                onUrlInputChange(SOUNDCLOUD_EXAMPLE_URL);
+                urlInputRef.current?.focus();
+              }}
+              className="flex items-center gap-3 rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-3 text-left transition-colors hover:border-[#D43E00]/40 hover:bg-white"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#D43E00]/10 text-[#D43E00]">
+                <Headphones className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-[#161615]">
+                  Music Downloader
+                </span>
+                <span className="block truncate text-[11px] text-[#63605A]">
+                  SoundCloud &amp; Spotify MP3
+                </span>
+              </span>
+            </motion.button>
+
+            <motion.button
+              type="button"
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => {
+                onUrlInputChange(TIKTOK_EXAMPLE_URL);
+                urlInputRef.current?.focus();
+              }}
+              className="flex items-center gap-3 rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-3 text-left transition-colors hover:border-[#0284C7]/40 hover:bg-white"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#0284C7]/10 text-[#0284C7]">
+                <Film className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-[#161615]">
+                  Video Downloader
+                </span>
+                <span className="block truncate text-[11px] text-[#63605A]">
+                  Choix MP3 ou MP4
+                </span>
+              </span>
+            </motion.button>
+
+            <motion.button
+              type="button"
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.98 }}
+              onClick={() => {
+                onUrlInputChange(SC_PLAYLIST_EXAMPLE_URL);
+                urlInputRef.current?.focus();
+              }}
+              className="flex items-center gap-3 rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-3 text-left transition-colors hover:border-[#15803D]/40 hover:bg-white"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#15803D]/10 text-[#15803D]">
+                <ListMusic className="h-4 w-4" aria-hidden="true" />
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-xs font-semibold text-[#161615]">
+                  Playlist Downloader
+                </span>
+                <span className="block truncate text-[11px] text-[#63605A]">
+                  Par lots de 20 &amp; ZIP
+                </span>
+              </span>
+            </motion.button>
+          </div>
+
+          <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
             <div>
               <label
                 htmlFor="sc-url-input"
@@ -286,6 +490,7 @@ export function ExtractorWorkspace({
               </label>
               <div className="mt-2 flex flex-col gap-3 sm:flex-row">
                 <input
+                  ref={urlInputRef}
                   id="sc-url-input"
                   name="soundcloudUrl"
                   type="url"
@@ -376,6 +581,13 @@ export function ExtractorWorkspace({
                     className="text-xs font-medium text-[#1D4ED8] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
                   >
                     Vidéo TikTok
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUseExample(TIKTOK_SERIES_EXAMPLE_URL)}
+                    className="text-xs font-medium text-[#1D4ED8] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+                  >
+                    Série TikTok
                   </button>
                   <button
                     type="button"
@@ -602,6 +814,215 @@ export function ExtractorWorkspace({
                   <span>Simuler dans Telegram</span>
                 </button>
               </div>
+
+              {activeSeries && activeSeries.episodes.length > 0 && (
+                <div
+                  data-testid="resolved-series-panel"
+                  className="space-y-4 rounded-xl border border-[#D8D5CE] bg-[#FAF9F6] p-4 sm:p-5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs font-semibold text-[#1D4ED8]">
+                        <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          Série détectée : {activeSeries.title}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs text-[#63605A]">
+                        {activeSeries.creator} ·{' '}
+                        <span className="font-mono tabular-nums">
+                          {totalSeriesEpisodes} épisode
+                          {totalSeriesEpisodes > 1 ? 's' : ''}
+                        </span>
+                        {activeSeries.currentEpisodeIndex
+                          ? ` · Épisode collé : #${activeSeries.currentEpisodeIndex}`
+                          : ''}
+                      </p>
+                    </div>
+                    <a
+                      href={activeSeries.seriesUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#63605A] hover:text-[#161615]"
+                    >
+                      <span>Voir la série</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <a
+                      href={fullSeriesZipHref}
+                      download
+                      onClick={handleDownloadClick}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#2E2E2B]"
+                    >
+                      <FolderArchive className="h-4 w-4" aria-hidden="true" />
+                      <span>
+                        Télécharger toute la série ({totalSeriesEpisodes} ·{' '}
+                        {videoFormat.toUpperCase()})
+                      </span>
+                    </a>
+
+                    {totalSeriesEpisodes > PLAYLIST_BATCH_SIZE && (
+                      <a
+                        href={currentSeriesBatchZipHref}
+                        download
+                        onClick={handleDownloadClick}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2 text-xs font-semibold text-[#161615] whitespace-nowrap shrink-0 hover:bg-[#F2F0EC]"
+                      >
+                        <FolderArchive className="h-4 w-4" aria-hidden="true" />
+                        <span>
+                          Lot {seriesBatchStart + 1}–{seriesBatchEnd} en ZIP (
+                          {videoFormat.toUpperCase()})
+                        </span>
+                      </a>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={
+                        selectedSeriesIndices.length === 0 || isDownloadingSeriesZip
+                      }
+                      onClick={() => void handleDownloadSelectedSeriesZip()}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#D43E00] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#B83600] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isDownloadingSeriesZip ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        Télécharger la sélection ({selectedSeriesIndices.length} ·{' '}
+                        {videoFormat.toUpperCase()})
+                      </span>
+                    </button>
+                  </div>
+
+                  {seriesZipError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]"
+                    >
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>{seriesZipError}</span>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E4DF] pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllSeriesEpisodes}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#D8D5CE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#161615] hover:bg-[#F2F0EC]"
+                      >
+                        <CheckSquare className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+                        <span>Tout sélectionner ({totalSeriesEpisodes})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearSeriesEpisodes}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[#D8D5CE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#63605A] hover:bg-[#F2F0EC]"
+                      >
+                        <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Tout désélectionner</span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {seriesBatchIndex > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSeriesBatchIndex((prev) => Math.max(0, prev - 1))
+                          }
+                          className="rounded-md border border-[#D8D5CE] bg-white px-3 py-1.5 text-xs font-medium text-[#161615] hover:bg-[#F2F0EC]"
+                        >
+                          ◀️ 20 précédents
+                        </button>
+                      )}
+                      {hasNextSeriesBatch && (
+                        <button
+                          type="button"
+                          onClick={() => setSeriesBatchIndex((prev) => prev + 1)}
+                          className="rounded-md bg-[#0284C7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0369A1]"
+                        >
+                          ▶️ {nextSeriesBatchCount} suivants ({seriesBatchEnd + 1}–
+                          {nextSeriesBatchEnd} / {totalSeriesEpisodes})
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-[340px] divide-y divide-[#E6E4DF] overflow-y-auto rounded-lg border border-[#E6E4DF] bg-white">
+                    {visibleSeriesEpisodes.map((ep) => {
+                      const isChecked = selectedSeriesIndices.includes(ep.index);
+                      const epNum = ep.episodeNumber ?? ep.index;
+                      return (
+                        <div
+                          key={`${ep.index}-${ep.id}`}
+                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-xs ${
+                            isChecked ? 'bg-[#FFF7ED]/70' : 'hover:bg-[#FAF9F6]'
+                          }`}
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => handleToggleSeriesEpisode(ep.index)}
+                              className="h-4 w-4 rounded border-[#D8D5CE] accent-[#D43E00]"
+                            />
+                            <span className="w-8 shrink-0 font-mono tabular-nums text-[#8A867E]">
+                              #{String(epNum).padStart(2, '0')}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate font-medium text-[#161615]">
+                                {ep.title}
+                              </p>
+                              <p className="truncate text-[11px] text-[#63605A]">
+                                {ep.durationMs > 0
+                                  ? formatDurationMs(ep.durationMs)
+                                  : 'TikTok'}
+                                {ep.isCurrentEpisode ? ' · Épisode actuel' : ''}
+                                {ep.isPreviewOnly ? ' · Aperçu limité' : ''}
+                              </p>
+                            </div>
+                          </label>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <a
+                              href={buildApiUrl(
+                                `/api/video/download?url=${encodeURIComponent(
+                                  ep.permalinkUrl
+                                )}`,
+                                apiBaseUrl
+                              )}
+                              download
+                              onClick={handleDownloadClick}
+                              className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#EDF1F5] px-2.5 py-1 text-[11px] font-semibold text-[#0284C7] hover:bg-[#E0EBF5]"
+                            >
+                              MP4
+                            </a>
+                            <a
+                              href={buildApiUrl(
+                                `/api/video/download?url=${encodeURIComponent(
+                                  ep.permalinkUrl
+                                )}&audio=1`,
+                                apiBaseUrl
+                              )}
+                              download
+                              onClick={handleDownloadClick}
+                              className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-semibold text-[#D43E00] hover:bg-[#F2F0EC]"
+                            >
+                              MP3
+                            </a>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           ) : resolvedPlaylist ? (
             <div className="space-y-5" data-testid="resolved-playlist-card">
@@ -1008,16 +1429,42 @@ export function ExtractorWorkspace({
                     · {resolvedVideo.resolutionLabel}
                   </p>
                   <p className="pt-1 font-medium text-[#161615]">
-                    Choisissez le format de téléchargement :
+                    {resolvedVideo.series
+                      ? `📚 Série détectée (${resolvedVideo.series.totalEpisodes} épisodes) :`
+                      : 'Choisissez le format de téléchargement :'}
                   </p>
-                  <div className="grid grid-cols-2 gap-2 pt-1.5">
-                    <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#0284C7]">
-                      🎬 MP4 (Vidéo)
-                    </span>
-                    <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#0284C7]">
-                      🎵 MP3 (Audio)
-                    </span>
-                  </div>
+                  {resolvedVideo.series ? (
+                    <div className="space-y-1.5 pt-1.5">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2 py-1.5 text-[10px] font-semibold text-[#0284C7]">
+                          🎬 Cet épisode (MP4)
+                        </span>
+                        <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2 py-1.5 text-[10px] font-semibold text-[#0284C7]">
+                          🎵 Cet épisode (MP3)
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2 py-1.5 text-[10px] font-semibold text-[#0284C7]">
+                          📦 Toute la série ({resolvedVideo.series.totalEpisodes} · MP4)
+                        </span>
+                        <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2 py-1.5 text-[10px] font-semibold text-[#0284C7]">
+                          🎵 Toute la série ({resolvedVideo.series.totalEpisodes} · MP3)
+                        </span>
+                      </div>
+                      <span className="inline-flex w-full items-center justify-center rounded-lg bg-[#0284C7]/10 px-2 py-1.5 text-[10px] font-semibold text-[#0284C7]">
+                        ☑️ Choisir des épisodes ({resolvedVideo.series.totalEpisodes})
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2 pt-1.5">
+                      <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#0284C7]">
+                        🎬 MP4 (Vidéo)
+                      </span>
+                      <span className="inline-flex items-center justify-center rounded-lg bg-[#0284C7]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#0284C7]">
+                        🎵 MP3 (Audio)
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -1115,6 +1562,20 @@ export function ExtractorWorkspace({
                       Source : Spotify (audio via SoundCloud)
                     </p>
                   )}
+                  <div className="mt-2.5 space-y-1.5 border-t border-[#F0EEE9] pt-2.5">
+                    <span className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0284C7]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#0284C7]">
+                      <Sparkles className="h-3 w-3" aria-hidden="true" />
+                      <span>✨ OPEN MEDIA CENTER</span>
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <span className="inline-flex items-center justify-center rounded-lg bg-[#F2F0EC] px-2 py-1 text-[10px] font-semibold text-[#161615]">
+                        🎧 Music
+                      </span>
+                      <span className="inline-flex items-center justify-center rounded-lg bg-[#F2F0EC] px-2 py-1 text-[10px] font-semibold text-[#161615]">
+                        🎬 Video
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1124,7 +1585,7 @@ export function ExtractorWorkspace({
         <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#E6E4DF] pt-4 text-xs text-[#63605A]">
           <span>
             {resolvedVideo
-              ? 'Extraction MP4 automatique sur Telegram'
+              ? 'Choix MP3 / MP4 sur Telegram'
               : 'Extraction MP3 automatique sur Telegram'}
           </span>
           <button
