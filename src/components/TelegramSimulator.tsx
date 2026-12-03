@@ -8,6 +8,7 @@ import {
   Send,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { buildApiUrl } from '../lib/apiConfig.ts';
 import {
   describeDetectedMediaUrl,
   formatDurationMs,
@@ -18,6 +19,7 @@ import { ArtworkThumb } from './ArtworkThumb.tsx';
 interface TelegramSimulatorProps {
   messages: SimulatorChatItem[];
   botStatus: BotStatus;
+  apiBaseUrl: string;
   isSending: boolean;
   onSendMessage: (text: string) => Promise<void>;
   onResetChat: () => void;
@@ -26,6 +28,7 @@ interface TelegramSimulatorProps {
 export function TelegramSimulator({
   messages,
   botStatus,
+  apiBaseUrl,
   isSending,
   onSendMessage,
   onResetChat,
@@ -146,9 +149,12 @@ export function TelegramSimulator({
                       preload="none"
                       playsInline
                       poster={msg.video.thumbnailUrl ?? undefined}
-                      src={`/api/video/download?url=${encodeURIComponent(
-                        msg.video.permalinkUrl
-                      )}&inline=1`}
+                      src={buildApiUrl(
+                        `/api/video/download?url=${encodeURIComponent(
+                          msg.video.permalinkUrl
+                        )}&inline=1`,
+                        apiBaseUrl
+                      )}
                       className="max-h-56 w-full min-w-[220px] rounded-lg bg-[#161615]"
                       aria-label={`Lire la vidéo ${msg.video.title}`}
                     />
@@ -159,9 +165,12 @@ export function TelegramSimulator({
                       </span>
                       <div className="flex items-center gap-3">
                         <a
-                          href={`/api/video/download?url=${encodeURIComponent(
-                            msg.video.permalinkUrl
-                          )}&audio=1`}
+                          href={buildApiUrl(
+                            `/api/video/download?url=${encodeURIComponent(
+                              msg.video.permalinkUrl
+                            )}&audio=1`,
+                            apiBaseUrl
+                          )}
                           download
                           className="inline-flex items-center gap-1 text-xs font-medium text-[#161615] hover:underline"
                         >
@@ -169,9 +178,12 @@ export function TelegramSimulator({
                           <span>MP3</span>
                         </a>
                         <a
-                          href={`/api/video/download?url=${encodeURIComponent(
-                            msg.video.permalinkUrl
-                          )}`}
+                          href={buildApiUrl(
+                            `/api/video/download?url=${encodeURIComponent(
+                              msg.video.permalinkUrl
+                            )}`,
+                            apiBaseUrl
+                          )}
                           download
                           className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
                         >
@@ -217,9 +229,12 @@ export function TelegramSimulator({
                           </span>
                           {item.downloadable ? (
                             <a
-                              href={`/api/soundcloud/download?url=${encodeURIComponent(
-                                item.permalinkUrl
-                              )}`}
+                              href={buildApiUrl(
+                                `/api/soundcloud/download?url=${encodeURIComponent(
+                                  item.permalinkUrl
+                                )}`,
+                                apiBaseUrl
+                              )}
                               download
                               className="shrink-0 font-semibold text-[#D43E00] hover:underline"
                             >
@@ -243,9 +258,12 @@ export function TelegramSimulator({
                         Archive groupée (25 titres max)
                       </span>
                       <a
-                        href={`/api/playlist/download?url=${encodeURIComponent(
-                          msg.playlist.permalinkUrl
-                        )}`}
+                        href={buildApiUrl(
+                          `/api/playlist/download?url=${encodeURIComponent(
+                            msg.playlist.permalinkUrl
+                          )}`,
+                          apiBaseUrl
+                        )}
                         download
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
                       >
@@ -278,9 +296,12 @@ export function TelegramSimulator({
                     <audio
                       controls
                       preload="none"
-                      src={`/api/soundcloud/download?url=${encodeURIComponent(
-                        msg.track.permalinkUrl
-                      )}&inline=1`}
+                      src={buildApiUrl(
+                        `/api/soundcloud/download?url=${encodeURIComponent(
+                          msg.track.permalinkUrl
+                        )}&inline=1`,
+                        apiBaseUrl
+                      )}
                       className="h-9 w-full min-w-[220px]"
                       aria-label={`Écouter ${msg.track.title}`}
                     />
@@ -290,9 +311,12 @@ export function TelegramSimulator({
                         {msg.track.formatLabel}
                       </span>
                       <a
-                        href={`/api/soundcloud/download?url=${encodeURIComponent(
-                          msg.track.permalinkUrl
-                        )}`}
+                        href={buildApiUrl(
+                          `/api/soundcloud/download?url=${encodeURIComponent(
+                            msg.track.permalinkUrl
+                          )}`,
+                          apiBaseUrl
+                        )}
                         download
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
                       >

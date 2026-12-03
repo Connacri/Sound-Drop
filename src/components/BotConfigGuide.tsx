@@ -6,11 +6,15 @@ import {
   Play,
   RefreshCw,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { DEFAULT_RENDER_API_URL } from '../lib/apiConfig.ts';
 import type { BotStatus } from '../types/bot.ts';
 
 interface BotConfigGuideProps {
   botStatus: BotStatus;
+  apiBaseUrl: string;
+  apiConnected: boolean | null;
+  onSaveApiBaseUrl: (nextUrl: string) => void;
   onRefreshStatus: () => Promise<void>;
   onToggleBot: (action: 'start' | 'stop') => Promise<void>;
 }
@@ -36,12 +40,18 @@ const SETUP_STEPS = [
   },
   {
     number: '04.',
+    title: 'Déployer l’interface web sur GitHub Pages (optionnel)',
+    description:
+      'Le workflow .github/workflows/deploy-pages.yml déploie automatiquement l’interface statique sur GitHub Pages à chaque push sur main. Si votre backend tourne sur Render à une autre URL, ajoutez la variable VITE_API_BASE_URL dans GitHub (Settings → Secrets and variables → Actions → Variables) ou saisissez-la ci-dessus.',
+  },
+  {
+    number: '05.',
     title: 'Activer Force Subscribe (optionnel)',
     description:
       'Ajoutez le bot comme administrateur de votre groupe et de votre chaîne Telegram, puis renseignez FORCE_SUB_GROUP_ID, FORCE_SUB_GROUP_URL, FORCE_SUB_CHANNEL_ID et FORCE_SUB_CHANNEL_URL sur Render. Le bot vérifiera les deux abonnements via getChatMember avant chaque téléchargement.',
   },
   {
-    number: '05.',
+    number: '06.',
     title: 'Envoyer un lien audio, playlist ou vidéo au bot',
     description:
       'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien SoundCloud (titre ou /sets/), Spotify (track, playlist ou album), YouTube, Facebook, TikTok, Instagram ou tout autre site contenant une vidéo publique. Le bot détecte automatiquement le média et renvoie MP3 ou MP4.',
@@ -50,11 +60,24 @@ const SETUP_STEPS = [
 
 export function BotConfigGuide({
   botStatus,
+  apiBaseUrl,
+  apiConnected,
+  onSaveApiBaseUrl,
   onRefreshStatus,
   onToggleBot,
 }: BotConfigGuideProps) {
   const [isToggling, setIsToggling] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [apiUrlDraft, setApiUrlDraft] = useState(apiBaseUrl);
+
+  useEffect(() => {
+    setApiUrlDraft(apiBaseUrl);
+  }, [apiBaseUrl]);
+
+  const handleApiSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    onSaveApiBaseUrl(apiUrlDraft);
+  };
 
   const handleToggle = async () => {
     setIsToggling(true);
@@ -203,6 +226,63 @@ export function BotConfigGuide({
               </span>
             )}
           </div>
+        </div>
+
+        <div className="mt-6 border-t border-[#E6E4DF] pt-5">
+          <form onSubmit={handleApiSubmit} className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="remote-api-url-input"
+                className="text-xs font-medium text-[#63605A]"
+              >
+                Serveur API backend (GitHub Pages → Render)
+              </label>
+              <span className="text-xs font-medium text-[#63605A]">
+                {apiConnected === true
+                  ? 'Connecté'
+                  : apiConnected === false
+                    ? 'Hors ligne ou en veille'
+                    : 'Vérification...'}
+              </span>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                id="remote-api-url-input"
+                type="url"
+                value={apiUrlDraft}
+                onChange={(e) => setApiUrlDraft(e.target.value)}
+                placeholder={`Origine locale (ou ${DEFAULT_RENDER_API_URL})`}
+                className="min-h-[40px] flex-1 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3 py-2 font-mono text-xs text-[#161615] placeholder:text-[#8A867E] focus:border-[#D43E00] focus:bg-white focus:outline-none"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#D8D5CE] bg-white px-3.5 py-2 text-xs font-medium text-[#161615] whitespace-nowrap hover:bg-[#FAF9F6]"
+                >
+                  Appliquer
+                </button>
+                {apiBaseUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setApiUrlDraft('');
+                      onSaveApiBaseUrl('');
+                    }}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3.5 py-2 text-xs font-medium text-[#63605A] whitespace-nowrap hover:text-[#161615]"
+                  >
+                    Origine locale
+                  </button>
+                )}
+              </div>
+            </div>
+            <p className="text-xs text-[#63605A]">
+              Laissez vide sur Render ou en local. Sur GitHub Pages, l’application
+              utilise automatiquement{' '}
+              <span className="font-mono">{DEFAULT_RENDER_API_URL}</span> (ou la
+              variable GitHub <span className="font-mono">VITE_API_BASE_URL</span>
+              ).
+            </p>
+          </form>
         </div>
 
         {!botStatus.configured && (

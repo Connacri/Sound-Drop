@@ -11,6 +11,7 @@ import {
   Send,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { buildApiUrl } from '../lib/apiConfig.ts';
 import {
   describeDetectedMediaUrl,
   formatBytes,
@@ -35,6 +36,7 @@ interface ExtractorWorkspaceProps {
   resolvedVideo: ResolvedVideo | null;
   onTrackResolved: (track: ResolvedTrack | null) => void;
   botStatus: BotStatus;
+  apiBaseUrl: string;
   onDownloadTriggered: () => void;
   onOpenInSimulator: (url: string) => void;
   isResolving: boolean;
@@ -94,6 +96,7 @@ export function ExtractorWorkspace({
   resolvedPlaylist,
   resolvedVideo,
   botStatus,
+  apiBaseUrl,
   onDownloadTriggered,
   onOpenInSimulator,
   isResolving,
@@ -141,23 +144,38 @@ export function ExtractorWorkspace({
   };
 
   const downloadHref = resolvedTrack
-    ? `/api/soundcloud/download?url=${encodeURIComponent(resolvedTrack.permalinkUrl)}`
+    ? buildApiUrl(
+        `/api/soundcloud/download?url=${encodeURIComponent(resolvedTrack.permalinkUrl)}`,
+        apiBaseUrl
+      )
     : '#';
 
   const streamHref = resolvedTrack
-    ? `/api/soundcloud/download?url=${encodeURIComponent(resolvedTrack.permalinkUrl)}&inline=1`
+    ? buildApiUrl(
+        `/api/soundcloud/download?url=${encodeURIComponent(resolvedTrack.permalinkUrl)}&inline=1`,
+        apiBaseUrl
+      )
     : undefined;
 
   const videoDownloadHref = resolvedVideo
-    ? `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}`
+    ? buildApiUrl(
+        `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}`,
+        apiBaseUrl
+      )
     : '#';
 
   const videoAudioHref = resolvedVideo
-    ? `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&audio=1`
+    ? buildApiUrl(
+        `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&audio=1`,
+        apiBaseUrl
+      )
     : '#';
 
   const videoStreamHref = resolvedVideo
-    ? `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&inline=1`
+    ? buildApiUrl(
+        `/api/video/download?url=${encodeURIComponent(resolvedVideo.permalinkUrl)}&inline=1`,
+        apiBaseUrl
+      )
     : undefined;
 
   const previewTrack: ResolvedTrack = resolvedTrack ?? {
@@ -199,9 +217,12 @@ export function ExtractorWorkspace({
           downloadablePlaylistTracks.length > ZIP_BATCH_SIZE
             ? `ZIP (${offset + 1}–${end})`
             : `Télécharger toute la playlist (.zip · ${downloadablePlaylistTracks.length} MP3)`,
-        href: `/api/playlist/download?url=${encodeURIComponent(
-          resolvedPlaylist.permalinkUrl
-        )}&offset=${offset}&limit=${ZIP_BATCH_SIZE}`,
+        href: buildApiUrl(
+          `/api/playlist/download?url=${encodeURIComponent(
+            resolvedPlaylist.permalinkUrl
+          )}&offset=${offset}&limit=${ZIP_BATCH_SIZE}`,
+          apiBaseUrl
+        ),
       });
     }
   }
@@ -577,9 +598,12 @@ export function ExtractorWorkspace({
                   <audio
                     controls
                     autoPlay
-                    src={`/api/soundcloud/download?url=${encodeURIComponent(
-                      activePlaylistAudio.permalinkUrl
-                    )}&inline=1`}
+                    src={buildApiUrl(
+                      `/api/soundcloud/download?url=${encodeURIComponent(
+                        activePlaylistAudio.permalinkUrl
+                      )}&inline=1`,
+                      apiBaseUrl
+                    )}
                     className="h-9 w-full"
                     aria-label={`Écouter ${activePlaylistAudio.title}`}
                   />
@@ -633,9 +657,12 @@ export function ExtractorWorkspace({
                           <span>Écouter</span>
                         </button>
                         <a
-                          href={`/api/soundcloud/download?url=${encodeURIComponent(
-                            item.permalinkUrl
-                          )}`}
+                          href={buildApiUrl(
+                            `/api/soundcloud/download?url=${encodeURIComponent(
+                              item.permalinkUrl
+                            )}`,
+                            apiBaseUrl
+                          )}
                           download
                           onClick={handleDownloadClick}
                           aria-label={`Télécharger ${item.title} en MP3`}

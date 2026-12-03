@@ -5,6 +5,11 @@ import { ExtractorWorkspace } from './components/ExtractorWorkspace.tsx';
 import { StatusStrip } from './components/StatusStrip.tsx';
 import { TelegramSimulator } from './components/TelegramSimulator.tsx';
 import { TopBar } from './components/TopBar.tsx';
+import {
+  buildApiUrl,
+  getActiveApiBaseUrl,
+  setStoredApiBaseUrl,
+} from './lib/apiConfig.ts';
 import type {
   ActiveTab,
   BotStatus,
@@ -48,6 +53,10 @@ function createInitialSimulatorMessages(): SimulatorChatItem[] {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('extractor');
+  const [apiBaseUrl, setApiBaseUrl] = useState<string>(() =>
+    getActiveApiBaseUrl()
+  );
+  const [apiConnected, setApiConnected] = useState<boolean | null>(null);
   const [botStatus, setBotStatus] = useState<BotStatus>(DEFAULT_BOT_STATUS);
   const [history, setHistory] = useState<ExtractionRecord[]>([]);
 
@@ -66,19 +75,22 @@ export default function App() {
 
   const fetchBotStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/bot/status');
+      const res = await fetch(buildApiUrl('/api/bot/status', apiBaseUrl));
       if (res.ok) {
         const data = (await res.json()) as BotStatus;
         setBotStatus(data);
+        setApiConnected(true);
+      } else {
+        setApiConnected(false);
       }
     } catch {
-      // Keep current status on transient error
+      setApiConnected(false);
     }
-  }, []);
+  }, [apiBaseUrl]);
 
   const fetchHistory = useCallback(async () => {
     try {
-      const res = await fetch('/api/history');
+      const res = await fetch(buildApiUrl('/api/history', apiBaseUrl));
       if (res.ok) {
         const data = (await res.json()) as { items?: ExtractionRecord[] };
         if (Array.isArray(data.items)) {
@@ -88,23 +100,31 @@ export default function App() {
     } catch {
       // Keep current history
     }
-  }, []);
+  }, [apiBaseUrl]);
 
   useEffect(() => {
     void fetchBotStatus();
     void fetchHistory();
   }, [fetchBotStatus, fetchHistory]);
 
+  const handleSaveApiBaseUrl = useCallback((nextUrl: string) => {
+    setStoredApiBaseUrl(nextUrl);
+    setApiBaseUrl(getActiveApiBaseUrl());
+  }, []);
+
   const handleResolveUrl = useCallback(
     async (cleanUrl: string) => {
       setIsResolving(true);
       setResolveError(null);
       try {
-        const res = await fetch('/api/soundcloud/resolve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: cleanUrl }),
-        });
+        const res = await fetch(
+          buildApiUrl('/api/soundcloud/resolve', apiBaseUrl),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: cleanUrl }),
+          }
+        );
         const data = (await res.json()) as {
           kind?: 'track' | 'playlist' | 'video';
           track?: ResolvedTrack;
@@ -159,7 +179,7 @@ export default function App() {
         setIsResolving(false);
       }
     },
-    []
+    [apiBaseUrl]
   );
 
   const handleSendSimulatorMessage = useCallback(
@@ -175,11 +195,14 @@ export default function App() {
       setIsSimSending(true);
 
       try {
-        const res = await fetch('/api/simulator/message', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text }),
-        });
+        const res = await fetch(
+          buildApiUrl('/api/simulator/message', apiBaseUrl),
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text }),
+          }
+        );
         const data = (await res.json()) as {
           kind?: 'text' | 'audio' | 'playlist' | 'video' | 'error';
           replyText?: string;
@@ -219,22 +242,25 @@ export default function App() {
         setIsSimSending(false);
       }
     },
-    [fetchHistory]
+    [apiBaseUrl, fetchHistory]
   );
 
-  const handleToggleBot = useCallback(async (action: 'start' | 'stop') => {
-    const res = await fetch('/api/bot/toggle', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action }),
-    });
-    const data = (await res.json()) as BotStatus & { error?: string };
-    if (res.ok) {
-      setBotStatus(data);
-    } else if (data.error) {
-      setBotStatus((prev) => ({ ...prev, lastError: data.error ?? null }));
-    }
-  }, []);
+  const handleToggleBot = useCallback(
+    async (action: 'start' | 'stop') => {
+      const res = await fetch(buildApiUrl('/api/bot/toggle', apiBaseUrl), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as BotStatus & { error?: string };
+      if (res.ok) {
+        setBotStatus(data);
+      } else if (data.error) {
+        setBotStatus((prev) => ({ ...prev, lastError: data.error ?? null }));
+      }
+    },
+    [apiBaseUrl]
+  );
 
   const handleQuickTest = useCallback(() => {
     const sample = 'https://soundcloud.com/forss/flickermood';
@@ -275,6 +301,7 @@ export default function App() {
               resolvedVideo={resolvedVideo}
               onTrackResolved={setResolvedTrack}
               botStatus={botStatus}
+              apiBaseUrl={apiBaseUrl}
               onDownloadTriggered={() => void fetchHistory()}
               onOpenInSimulator={handleOpenInSimulator}
               isResolving={isResolving}
@@ -285,6 +312,7 @@ export default function App() {
 
             <ExtractionHistory
               records={history}
+              apiBaseUrl={apiBaseUrl}
               onLoadUrl={(url) => {
                 setUrlInput(url);
                 void handleResolveUrl(url);
@@ -298,6 +326,7 @@ export default function App() {
           <TelegramSimulator
             messages={simMessages}
             botStatus={botStatus}
+            apiBaseUrl={apiBaseUrl}
             isSending={isSimSending}
             onSendMessage={handleSendSimulatorMessage}
             onResetChat={() => setSimMessages(createInitialSimulatorMessages())}
@@ -307,6 +336,9 @@ export default function App() {
         {activeTab === 'config' && (
           <BotConfigGuide
             botStatus={botStatus}
+            apiBaseUrl={apiBaseUrl}
+            apiConnected={apiConnected}
+            onSaveApiBaseUrl={handleSaveApiBaseUrl}
             onRefreshStatus={fetchBotStatus}
             onToggleBot={handleToggleBot}
           />

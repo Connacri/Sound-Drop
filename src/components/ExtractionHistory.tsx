@@ -1,5 +1,6 @@
 import { AlertCircle, CheckCircle2, Download, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { buildApiUrl } from '../lib/apiConfig.ts';
 import {
   describeDetectedMediaUrl,
   formatBytes,
@@ -9,6 +10,7 @@ import type { ExtractionRecord } from '../types/bot.ts';
 
 interface ExtractionHistoryProps {
   records: ExtractionRecord[];
+  apiBaseUrl: string;
   onLoadUrl: (url: string) => void;
   onQuickTest: () => void;
 }
@@ -17,6 +19,7 @@ type HistoryFilter = 'all' | 'web' | 'simulateur' | 'telegram' | 'error';
 
 export function ExtractionHistory({
   records,
+  apiBaseUrl,
   onLoadUrl,
   onQuickTest,
 }: ExtractionHistoryProps) {
@@ -220,11 +223,12 @@ export function ExtractionHistory({
                       const hint = describeDetectedMediaUrl(item.url);
                       const isVideo = hint?.kind === 'video';
                       const isPlaylist = hint?.kind === 'playlist';
-                      const href = isVideo
+                      const rawPath = isVideo
                         ? `/api/video/download?url=${encodeURIComponent(item.url)}`
                         : isPlaylist
                           ? `/api/playlist/download?url=${encodeURIComponent(item.url)}`
                           : `/api/soundcloud/download?url=${encodeURIComponent(item.url)}`;
+                      const href = buildApiUrl(rawPath, apiBaseUrl);
                       const formatLabel = isVideo ? 'MP4' : isPlaylist ? 'ZIP' : 'MP3';
                       return (
                         <a
