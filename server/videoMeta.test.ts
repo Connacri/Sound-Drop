@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  classifyYtDlpError,
+  DownloadFailure,
   formatVideoTelegramCaption,
   isAllowedVideoThumbnailUrl,
   mapYtDlpErrorToFrench,
+  MSG_PROTECTED,
+  MSG_PROTECTED_COOKIES_FAILED,
   parseYtDlpVideoJson,
 } from './videoMeta.ts';
+import { decodeCookiesBase64 } from './videoService.ts';
 
 test('isAllowedVideoThumbnailUrl allows official HTTPS video CDNs and blocks untrusted hosts', () => {
   assert.equal(
@@ -77,6 +82,42 @@ test('mapYtDlpErrorToFrench translates YouTube bot-check and Instagram login err
     'facebook'
   );
   assert.match(sizeErr, /taille/);
+});
+
+test('classifyYtDlpError handles TikTok 203009 Short Drama cleanly with and without cookies', () => {
+  const withoutCookies = classifyYtDlpError(
+    'ERROR: [TikTok] 7714573320204651794: Video not available, status code 203009',
+    'tiktok',
+    false
+  );
+  assert.ok(withoutCookies instanceof DownloadFailure);
+  assert.equal(withoutCookies.code, 'protected');
+  assert.equal(withoutCookies.userMessage, MSG_PROTECTED);
+  assert.equal(withoutCookies.message, MSG_PROTECTED);
+  assert.match(withoutCookies.technical, /203009/);
+  assert.doesNotMatch(withoutCookies.userMessage, /YTDLP_COOKIES_B64/);
+
+  const withCookies = classifyYtDlpError(
+    'ERROR: [TikTok] short drama unsupported type',
+    'tiktok',
+    true
+  );
+  assert.equal(withCookies.code, 'protected');
+  assert.equal(withCookies.userMessage, MSG_PROTECTED_COOKIES_FAILED);
+  assert.equal(withCookies.message, MSG_PROTECTED_COOKIES_FAILED);
+});
+
+test('decodeCookiesBase64 validates base64 strictly and rejects malformed values', () => {
+  const sampleNetscape = '# Netscape HTTP Cookie File\n.tiktok.com\tTRUE\t/\tTRUE\t0\tsessionid\tabc123\n';
+  const encoded = Buffer.from(sampleNetscape, 'utf8').toString('base64');
+  const decoded = decodeCookiesBase64(encoded);
+  assert.ok(decoded !== null);
+  assert.equal(decoded.toString('utf8'), sampleNetscape);
+
+  assert.equal(decodeCookiesBase64(''), null);
+  assert.equal(decodeCookiesBase64('not-valid-base64!!!'), null);
+  assert.equal(decodeCookiesBase64('YWJj')?.toString('utf8'), 'abc');
+  assert.equal(decodeCookiesBase64('   \n  '), null);
 });
 
 test('formatVideoTelegramCaption builds concise French video caption', () => {

@@ -9,7 +9,10 @@ import type {
   VideoSeriesEpisode,
   VideoSeriesInfo,
 } from '../src/types/bot.ts';
-import { isAllowedVideoThumbnailUrl } from './videoMeta.ts';
+import {
+  classifyYtDlpError,
+  isAllowedVideoThumbnailUrl,
+} from './videoMeta.ts';
 
 const DESKTOP_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36';
@@ -614,6 +617,7 @@ export interface TikTokSeriesResolution {
   series: VideoSeriesInfo | null;
   fallbackVideoMeta?: ResolvedVideo;
   restrictedDramaError?: string;
+  restrictedDramaStatusCode?: number;
 }
 
 function buildFallbackVideoFromSeries(
@@ -757,27 +761,39 @@ export async function resolveTikTokSeriesForUrl(
         }
       }
 
-      if (hints.statusCode === 203009 && hints.creatorHandle && hints.videoId) {
-        const matchedDrama = await findDramaForVideoByCreator(
-          hints.creatorHandle,
-          hints.videoId
-        );
-        if (matchedDrama) {
-          return {
-            resolvedCanonicalUrl: workingUrl,
-            series: matchedDrama,
-            fallbackVideoMeta: buildFallbackVideoFromSeries(
-              matchedDrama,
-              workingUrl
-            ),
-          };
+      if (hints.statusCode === 203009) {
+        if (hints.creatorHandle && hints.videoId) {
+          const matchedDrama = await findDramaForVideoByCreator(
+            hints.creatorHandle,
+            hints.videoId
+          );
+          if (matchedDrama) {
+            return {
+              resolvedCanonicalUrl: workingUrl,
+              series: matchedDrama,
+              fallbackVideoMeta: buildFallbackVideoFromSeries(
+                matchedDrama,
+                workingUrl
+              ),
+            };
+          }
         }
 
+        const hasCookies = Boolean(
+          process.env.YTDLP_COOKIES_B64?.trim() ||
+            process.env.YTDLP_COOKIES_PATH?.trim()
+        );
         return {
           resolvedCanonicalUrl: workingUrl,
           series: null,
-          restrictedDramaError:
-            'Cet épisode appartient à un TikTok Short Drama protégé côté web (code 203009). Ajoutez YTDLP_COOKIES_B64 dans les secrets du serveur ou collez le lien d’une playlist/vidéo TikTok publique.',
+          restrictedDramaStatusCode: 203009,
+          restrictedDramaError: classifyYtDlpError(
+            hints.statusMsg
+              ? `status code 203009 (${hints.statusMsg})`
+              : 'status code 203009',
+            'tiktok',
+            hasCookies
+          ).userMessage,
         };
       }
     }

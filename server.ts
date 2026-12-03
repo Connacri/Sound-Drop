@@ -22,6 +22,7 @@ import {
   resolveMediaAnyPlatform,
 } from './server/trackService.ts';
 import {
+  DownloadFailure,
   formatVideoTelegramCaption,
   getVideoPlatformLabel,
 } from './server/videoMeta.ts';
@@ -29,6 +30,7 @@ import { resolveTikTokSeriesForUrl } from './server/tiktokSeriesService.ts';
 import { downloadVideoMedia } from './server/videoService.ts';
 import {
   getBotStatus,
+  getConfiguredBotToken,
   getHelpMessage,
   getWelcomeMessage,
   handleTelegramWebhook,
@@ -95,7 +97,7 @@ async function createApp() {
     if (action === 'start' && !current.configured) {
       res.status(400).json({
         error:
-          'Variable TELEGRAM_BOT_TOKEN absente côté serveur. Ajoutez votre token dans les Secrets avant de démarrer le bot.',
+          'Variable TELEGRAM_BOT_TOKEN (ou TG_BOT_TOKEN) absente côté serveur. Ajoutez votre token dans les Secrets avant de démarrer le bot.',
       });
       return;
     }
@@ -816,7 +818,10 @@ async function createApp() {
 
       res.json({
         kind: 'error',
-        replyText: `Impossible de traiter ce lien : ${message}`,
+        replyText:
+          err instanceof DownloadFailure
+            ? err.userMessage
+            : `Impossible de traiter ce lien : ${message}`,
       });
     }
   });
@@ -848,7 +853,7 @@ async function createApp() {
 const app = await createApp();
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`SoundDrop Bot server listening on http://0.0.0.0:${PORT}`);
-  if (process.env.TELEGRAM_BOT_TOKEN?.trim()) {
+  if (getConfiguredBotToken()) {
     void startTelegramBot().then((status) => {
       if (status.running) {
         console.log(`Telegram bot started as @${status.username}`);

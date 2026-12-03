@@ -20,11 +20,13 @@ import {
 import { formatTelegramCaption } from './soundcloudHydration.ts';
 import { downloadTrackMp3AnyPlatform } from './trackService.ts';
 import {
+  DownloadFailure,
   formatVideoTelegramCaption,
   getVideoPlatformLabel,
 } from './videoMeta.ts';
 import {
   downloadVideoMedia,
+  hasConfiguredYtDlpCookies,
   resolveVideoMetadata,
 } from './videoService.ts';
 import {
@@ -194,8 +196,64 @@ export function getHelpMessage(): string {
   ].join('\n');
 }
 
+export function getConfiguredBotToken(): string {
+  return (
+    process.env.TELEGRAM_BOT_TOKEN?.trim() ||
+    process.env.TG_BOT_TOKEN?.trim() ||
+    ''
+  );
+}
+
+async function notifyAdmin(bot: Bot, text: string): Promise<void> {
+  const adminChatId = process.env.ADMIN_CHAT_ID?.trim();
+  if (!adminChatId) return;
+  try {
+    await bot.api.sendMessage(adminChatId, text.slice(0, 3500));
+  } catch (err) {
+    console.error(
+      "Impossible de notifier l'admin Telegram:",
+      sanitizeErrorForLogs(err)
+    );
+  }
+}
+
+async function handleDownloadFailureReport(params: {
+  bot: Bot;
+  err: unknown;
+  url: string;
+  token?: string;
+}): Promise<string> {
+  const { bot, err, url, token } = params;
+  if (err instanceof DownloadFailure) {
+    const safeTechnical = sanitizeErrorForLogs(
+      new Error(err.technical || err.userMessage),
+      token
+    );
+    console.warn(`Échec [${err.code}] ${url} | ${safeTechnical.slice(0, 300)}`);
+
+    if (err.code === 'protected') {
+      const cookiesConfigured = hasConfiguredYtDlpCookies();
+      const is203009 =
+        err.technical.includes('203009') ||
+        err.technical.toLowerCase().includes('short drama') ||
+        err.userMessage.includes('203009');
+      const label = is203009 ? '203009' : 'Contenu protégé';
+      await notifyAdmin(
+        bot,
+        cookiesConfigured
+          ? `${label} sur ${url}\nCookies présents mais refusés : à ré-exporter ?`
+          : `${label} sur ${url}\nAucun cookie configuré (YTDLP_COOKIES_B64 absent).`
+      );
+    }
+
+    return err.userMessage;
+  }
+
+  return formatTelegramUploadError(err, token);
+}
+
 export function getBotStatus(): TelegramBotStatus {
-  const configured = Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim());
+  const configured = Boolean(getConfiguredBotToken());
   const webhookBase = resolveWebhookBaseUrl(process.env);
   const fsConfig = parseForceSubscribeConfig(process.env);
   return {
@@ -734,7 +792,12 @@ function registerHandlers(bot: Bot, token: string): void {
         await ctx.api.deleteMessage(chatId, messageId).catch(() => {});
       }
     } catch (err) {
-      const message = formatTelegramUploadError(err, token);
+      const message = await handleDownloadFailureReport({
+        bot,
+        err,
+        url: session.url,
+        token,
+      });
       addExtractionRecord({
         source: 'telegram',
         status: 'error',
@@ -1000,7 +1063,12 @@ function registerHandlers(bot: Bot, token: string): void {
 
         await new Promise((resolve) => setTimeout(resolve, 350));
       } catch (epErr) {
-        const reason = formatTelegramUploadError(epErr, token);
+        const reason = await handleDownloadFailureReport({
+          bot,
+          err: epErr,
+          url: ep.permalinkUrl,
+          token,
+        });
         failedNotes.push(`Ép. ${ep.episodeNumber ?? ep.index} (${reason})`);
       }
     }
@@ -1269,7 +1337,12 @@ function registerHandlers(bot: Bot, token: string): void {
         await ctx.api.deleteMessage(chatId, messageId).catch(() => {});
       }
     } catch (err) {
-      const message = formatTelegramUploadError(err, token);
+      const message = await handleDownloadFailureReport({
+        bot,
+        err,
+        url: session.currentVideoUrl,
+        token,
+      });
       if (messageId) {
         await ctx.api
           .editMessageText(
@@ -1546,7 +1619,19 @@ function registerHandlers(bot: Bot, token: string): void {
 
       await ctx.api.deleteMessage(ctx.chat.id, statusMsg.message_id).catch(() => {});
     } catch (err) {
-      const message = formatTelegramUploadError(err, token);
+      const isClassified = err instanceof DownloadFailure;
+      const message = await handleDownloadFailureReport({
+        bot,
+        err,
+        url: validation.url,
+        token,
+      });
+      if (!isClassified) {
+        console.error(
+          `Erreur inattendue pour ${validation.url}:`,
+          sanitizeErrorForLogs(err, token)
+        );
+      }
       addExtractionRecord({
         source: 'telegram',
         status: 'error',
@@ -1562,14 +1647,13 @@ function registerHandlers(bot: Bot, token: string): void {
         artworkUrl: null,
         errorMessage: message,
       });
+      const replyText = isClassified
+        ? message
+        : `Impossible de traiter ce lien : ${message}`;
       await ctx.api
-        .editMessageText(
-          ctx.chat.id,
-          statusMsg.message_id,
-          `Impossible de traiter ce lien : ${message}`
-        )
+        .editMessageText(ctx.chat.id, statusMsg.message_id, replyText)
         .catch(async () => {
-          await ctx.reply(`Impossible de traiter ce lien : ${message}`);
+          await ctx.reply(replyText);
         });
     }
   });
@@ -1601,7 +1685,7 @@ async function ensureBotInitialized(token: string): Promise<Bot> {
 }
 
 export async function startTelegramBot(): Promise<TelegramBotStatus> {
-  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const token = getConfiguredBotToken();
   if (!token) {
     botRunning = false;
     botLastError = null;
@@ -1614,6 +1698,9 @@ export async function startTelegramBot(): Promise<TelegramBotStatus> {
 
   try {
     const bot = await ensureBotInitialized(token);
+    console.info(
+      `Sound-Drop démarré (cookies: ${hasConfiguredYtDlpCookies() ? 'oui' : 'non'})`
+    );
     const webAppUrl = resolveWebAppUrl(process.env);
     if (webAppUrl) {
       await bot.api
@@ -1699,7 +1786,7 @@ export async function handleTelegramWebhook(
   req: Request,
   res: Response
 ): Promise<void> {
-  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const token = getConfiguredBotToken();
   if (!token) {
     res.status(503).json({ error: 'TELEGRAM_BOT_TOKEN non configuré.' });
     return;

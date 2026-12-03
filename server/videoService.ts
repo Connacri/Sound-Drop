@@ -14,7 +14,12 @@ import {
 import type { ResolvedVideo } from '../src/types/bot.ts';
 import { TELEGRAM_MAX_AUDIO_BYTES } from './soundcloud.ts';
 import { resolveTikTokSeriesForUrl } from './tiktokSeriesService.ts';
-import { mapYtDlpErrorToFrench, parseYtDlpVideoJson } from './videoMeta.ts';
+import {
+  classifyYtDlpError,
+  DownloadFailure,
+  MSG_GENERIC,
+  parseYtDlpVideoJson,
+} from './videoMeta.ts';
 
 const execFileAsync = promisify(execFile);
 const EXPLICIT_FFMPEG_BIN = process.env.FFMPEG_PATH?.trim() || null;
@@ -95,6 +100,26 @@ export async function ensureYtDlpBinary(): Promise<string> {
   }
 }
 
+export function decodeCookiesBase64(raw?: string): Buffer | null {
+  const cleaned = (raw ?? '').replace(/\s+/g, '');
+  if (!cleaned) return null;
+  if (cleaned.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(cleaned)) {
+    return null;
+  }
+  const decoded = Buffer.from(cleaned, 'base64');
+  if (decoded.byteLength === 0 || !decoded.toString('utf8').trim()) {
+    return null;
+  }
+  return decoded;
+}
+
+export function hasConfiguredYtDlpCookies(): boolean {
+  if (process.env.YTDLP_COOKIES_PATH?.trim()) {
+    return true;
+  }
+  return decodeCookiesBase64(process.env.YTDLP_COOKIES_B64) !== null;
+}
+
 async function prepareOptionalCookies(tmpDir: string): Promise<string | null> {
   const pathEnv = process.env.YTDLP_COOKIES_PATH?.trim();
   if (pathEnv) {
@@ -106,14 +131,21 @@ async function prepareOptionalCookies(tmpDir: string): Promise<string | null> {
     }
   }
 
-  const b64 = process.env.YTDLP_COOKIES_B64?.trim();
-  if (!b64) return null;
+  const rawB64 = process.env.YTDLP_COOKIES_B64?.trim();
+  if (!rawB64) return null;
+
+  const decoded = decodeCookiesBase64(rawB64);
+  if (!decoded) {
+    console.error(
+      "YTDLP_COOKIES_B64 n'est pas du base64 valide, cookies ignorés."
+    );
+    return null;
+  }
 
   try {
-    const decoded = Buffer.from(b64, 'base64').toString('utf8');
-    if (!decoded.trim()) return null;
     const cookiePath = path.join(tmpDir, 'cookies.txt');
     await fs.writeFile(cookiePath, decoded, { mode: 0o600 });
+    await fs.chmod(cookiePath, 0o600).catch(() => {});
     return cookiePath;
   } catch {
     return null;
@@ -224,6 +256,7 @@ export async function resolveVideoMetadata(
       }
 
       const cookiePath = await prepareOptionalCookies(tmpDir);
+      const cookiesInUse = Boolean(cookiePath);
       const args = [
         '--dump-single-json',
         '--no-warnings',
@@ -237,7 +270,7 @@ export async function resolveVideoMetadata(
       ];
 
       let stdout = '';
-      let ytDlpError: string | null = null;
+      let ytDlpFailure: DownloadFailure | null = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           const execRes = await execFileAsync(ytDlpBin, args, {
@@ -245,7 +278,7 @@ export async function resolveVideoMetadata(
             maxBuffer: 10 * 1024 * 1024,
           });
           stdout = execRes.stdout;
-          ytDlpError = null;
+          ytDlpFailure = null;
           break;
         } catch (err) {
           const errText = extractStderrMessage(err);
@@ -257,12 +290,12 @@ export async function resolveVideoMetadata(
             await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
             continue;
           }
-          ytDlpError = mapYtDlpErrorToFrench(errText, platform);
+          ytDlpFailure = classifyYtDlpError(errText, platform, cookiesInUse);
           break;
         }
       }
 
-      if (ytDlpError) {
+      if (ytDlpFailure) {
         if (seriesResult?.series && seriesResult.fallbackVideoMeta) {
           metaCache.set(url, {
             expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
@@ -270,10 +303,21 @@ export async function resolveVideoMetadata(
           });
           return seriesResult.fallbackVideoMeta;
         }
-        if (seriesResult?.restrictedDramaError) {
-          throw new Error(seriesResult.restrictedDramaError);
+        if (seriesResult?.restrictedDramaStatusCode === 203009) {
+          throw classifyYtDlpError(
+            'Video not available, status code 203009',
+            platform,
+            cookiesInUse
+          );
         }
-        throw new Error(ytDlpError);
+        if (seriesResult?.restrictedDramaError) {
+          throw new DownloadFailure(
+            'protected',
+            seriesResult.restrictedDramaError,
+            ytDlpFailure.technical
+          );
+        }
+        throw ytDlpFailure;
       }
 
       const parsed = JSON.parse(stdout) as Record<string, unknown>;
@@ -356,6 +400,7 @@ export async function downloadVideoMedia(
 
     try {
       const cookiePath = await prepareOptionalCookies(tmpDir);
+      const cookiesInUse = Boolean(cookiePath);
       const outputTemplate = path.join(tmpDir, 'media.%(ext)s');
 
       const formatSelector = audioOnly
@@ -400,7 +445,7 @@ export async function downloadVideoMedia(
             await new Promise((r) => setTimeout(r, (attempt + 1) * 800));
             continue;
           }
-          throw new Error(mapYtDlpErrorToFrench(errText, platform));
+          throw classifyYtDlpError(errText, platform, cookiesInUse);
         }
       }
 
@@ -413,7 +458,9 @@ export async function downloadVideoMedia(
         );
 
       if (!mediaFile) {
-        throw new Error(
+        throw new DownloadFailure(
+          'generic',
+          MSG_GENERIC,
           'Le téléchargement de la vidéo n’a produit aucun fichier exploitable.'
         );
       }

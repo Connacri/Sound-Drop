@@ -154,18 +154,73 @@ export function parseYtDlpVideoJson(
   };
 }
 
-export function mapYtDlpErrorToFrench(
+export type DownloadFailureCode =
+  | 'protected'
+  | 'unavailable'
+  | 'unsupported'
+  | 'too_big'
+  | 'generic';
+
+export class DownloadFailure extends Error {
+  readonly code: DownloadFailureCode;
+  readonly userMessage: string;
+  readonly technical: string;
+
+  constructor(
+    code: DownloadFailureCode,
+    userMessage: string,
+    technical = ''
+  ) {
+    super(userMessage);
+    this.name = 'DownloadFailure';
+    this.code = code;
+    this.userMessage = userMessage;
+    this.technical = technical;
+  }
+}
+
+export const MSG_PROTECTED =
+  "Cet épisode est protégé par TikTok (code 203009) et n'est pas accessible sans session connectée.\n\n" +
+  'Vous pouvez :\n' +
+  "• envoyer le lien d'une vidéo ou d'une playlist TikTok publique ;\n" +
+  "• ou demander à l'administrateur du bot de configurer la session de son compte.";
+
+export const MSG_PROTECTED_COOKIES_FAILED =
+  'Cet épisode reste inaccessible (code 203009) même avec la session configurée. ' +
+  "Les cookies sont peut-être expirés, ou l'épisode n'est pas disponible pour ce compte.\n\n" +
+  'Essayez avec un lien de vidéo TikTok publique.';
+
+export const MSG_TOO_BIG =
+  "Le fichier dépasse la limite d'envoi de Telegram (50 Mo).";
+
+export const MSG_UNAVAILABLE =
+  'Cette vidéo est introuvable, privée ou supprimée.';
+
+export const MSG_GENERIC =
+  'Échec du téléchargement. Vérifiez le lien et réessayez.';
+
+export function classifyYtDlpError(
   rawError: string,
-  platform: VideoPlatform
-): string {
+  platform: VideoPlatform,
+  cookiesInUse = false
+): DownloadFailure {
   const lower = rawError.toLowerCase();
+
+  if (rawError.includes('203009') || lower.includes('short drama')) {
+    const msg = cookiesInUse ? MSG_PROTECTED_COOKIES_FAILED : MSG_PROTECTED;
+    return new DownloadFailure('protected', msg, rawError);
+  }
 
   if (
     lower.includes('sign in to confirm') ||
     lower.includes('not a bot') ||
     lower.includes('confirm you’re not a bot')
   ) {
-    return 'YouTube demande une vérification anti-bot depuis ce serveur cloud. Ajoutez YTDLP_COOKIES_B64 dans les secrets du serveur pour débloquer YouTube.';
+    return new DownloadFailure(
+      'protected',
+      'YouTube demande une vérification anti-bot depuis ce serveur cloud. Ajoutez YTDLP_COOKIES_B64 dans les secrets du serveur pour débloquer YouTube.',
+      rawError
+    );
   }
 
   if (
@@ -174,14 +229,22 @@ export function mapYtDlpErrorToFrench(
     lower.includes('requested content is not available') ||
     lower.includes('cookies')
   ) {
-    return `${getVideoPlatformLabel(platform)} bloque l’accès anonyme à cette vidéo depuis le serveur. Vérifiez qu’elle est publique ou configurez YTDLP_COOKIES_B64.`;
+    return new DownloadFailure(
+      'protected',
+      `${getVideoPlatformLabel(platform)} bloque l’accès anonyme à cette vidéo depuis le serveur. Vérifiez qu’elle est publique ou configurez YTDLP_COOKIES_B64.`,
+      rawError
+    );
   }
 
   if (
     lower.includes('larger than max-filesize') ||
     lower.includes('file is larger than max')
   ) {
-    return 'Le serveur distant a refusé le téléchargement de ce fichier en raison de sa taille.';
+    return new DownloadFailure(
+      'too_big',
+      'Le serveur distant a refusé le téléchargement de ce fichier en raison de sa taille.',
+      rawError
+    );
   }
 
   if (
@@ -190,7 +253,11 @@ export function mapYtDlpErrorToFrench(
     lower.includes('has been removed') ||
     lower.includes('not available')
   ) {
-    return `Cette vidéo ${getVideoPlatformLabel(platform)} est privée, supprimée ou indisponible.`;
+    return new DownloadFailure(
+      'unavailable',
+      `Cette vidéo ${getVideoPlatformLabel(platform)} est privée, supprimée ou indisponible.`,
+      rawError
+    );
   }
 
   if (
@@ -199,20 +266,44 @@ export function mapYtDlpErrorToFrench(
     lower.includes('no media') ||
     lower.includes('unable to extract')
   ) {
-    return 'Aucune vidéo publique téléchargeable n’a été détectée sur cette page web.';
+    return new DownloadFailure(
+      'unsupported',
+      'Aucune vidéo publique téléchargeable n’a été détectée sur cette page web.',
+      rawError
+    );
   }
 
   if (lower.includes('http error 429') || lower.includes('rate limit')) {
-    return `${getVideoPlatformLabel(platform)} limite temporairement les requêtes. Réessayez dans quelques instants.`;
+    return new DownloadFailure(
+      'generic',
+      `${getVideoPlatformLabel(platform)} limite temporairement les requêtes. Réessayez dans quelques instants.`,
+      rawError
+    );
   }
 
   if (lower.includes('http error 403') || lower.includes('http error 404')) {
-    return `Ce site web a refusé l’accès (403/404) ou cette page est introuvable.`;
+    return new DownloadFailure(
+      'unavailable',
+      'Ce site web a refusé l’accès (403/404) ou cette page est introuvable.',
+      rawError
+    );
   }
 
-  return platform === 'generic'
-    ? 'Impossible d’extraire une vidéo depuis ce lien. Vérifiez que la page contient une vidéo publique accessible.'
-    : `Impossible d’extraire cette vidéo ${getVideoPlatformLabel(platform)}. Vérifiez que le lien est public et valide.`;
+  return new DownloadFailure(
+    'generic',
+    platform === 'generic'
+      ? 'Impossible d’extraire une vidéo depuis ce lien. Vérifiez que la page contient une vidéo publique accessible.'
+      : `Impossible d’extraire cette vidéo ${getVideoPlatformLabel(platform)}. Vérifiez que le lien est public et valide.`,
+    rawError
+  );
+}
+
+export function mapYtDlpErrorToFrench(
+  rawError: string,
+  platform: VideoPlatform,
+  cookiesInUse = false
+): string {
+  return classifyYtDlpError(rawError, platform, cookiesInUse).userMessage;
 }
 
 export function formatVideoTelegramCaption(video: ResolvedVideo): string {
