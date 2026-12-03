@@ -87,3 +87,41 @@ test('sanitizeDownloadFilename strips illegal path characters', () => {
     'DJ TestMix - Track 01 Live.mp3'
   );
 });
+
+test('parseAndValidateSoundCloudUrl accepts Spotify track links and rejects Spotify playlists/albums', () => {
+  const std = parseAndValidateSoundCloudUrl(
+    'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=abc123'
+  );
+  assert.equal(std.valid, true);
+  if (std.valid) {
+    assert.equal(std.platform, 'spotify');
+    assert.equal(std.spotifyTrackId, '4cOdK2wGLETKBW3PvgPWqT');
+    assert.equal(std.url, 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT');
+  }
+
+  const intl = parseAndValidateSoundCloudUrl(
+    'https://open.spotify.com/intl-fr/track/4cOdK2wGLETKBW3PvgPWqT?si=xyz'
+  );
+  assert.equal(intl.valid, true);
+  if (intl.valid) {
+    assert.equal(intl.platform, 'spotify');
+    assert.equal(intl.spotifyTrackId, '4cOdK2wGLETKBW3PvgPWqT');
+  }
+
+  const shortSpotify = parseAndValidateSoundCloudUrl('https://spotify.link/abc123XYZ');
+  assert.equal(shortSpotify.valid, true);
+  if (shortSpotify.valid) {
+    assert.equal(shortSpotify.platform, 'spotify');
+    assert.equal(shortSpotify.isShortLink, true);
+  }
+
+  const playlist = parseAndValidateSoundCloudUrl(
+    'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M'
+  );
+  assert.equal(playlist.valid, false);
+
+  const album = parseAndValidateSoundCloudUrl(
+    'https://open.spotify.com/album/1234567890abcdef123456'
+  );
+  assert.equal(album.valid, false);
+});

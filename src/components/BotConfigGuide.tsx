@@ -36,9 +36,9 @@ const SETUP_STEPS = [
   },
   {
     number: '04.',
-    title: 'Envoyer un lien SoundCloud au bot',
+    title: 'Envoyer un lien SoundCloud ou Spotify au bot',
     description:
-      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien soundcloud.com ou on.soundcloud.com. Même si l’instance Render gratuite est en veille, le webhook la réveille automatiquement et vous recevez le MP3.',
+      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez un lien soundcloud.com, on.soundcloud.com, open.spotify.com/track ou spotify.link. Même si l’instance Render gratuite est en veille, le webhook la réveille automatiquement et vous recevez le MP3.',
   },
 ];
 
@@ -175,7 +175,7 @@ export function BotConfigGuide({
             <span className="font-mono font-semibold">TELEGRAM_BOT_TOKEN</span>{' '}
             dans les Secrets de votre espace AI Studio puis redémarrez le
             serveur. En attendant, l’extracteur web et le simulateur Telegram
-            fonctionnent déjà avec de vrais liens SoundCloud.
+            fonctionnent déjà avec de vrais liens SoundCloud et Spotify.
           </div>
         )}
 
@@ -244,7 +244,7 @@ export function BotConfigGuide({
             </thead>
             <tbody className="divide-y divide-[#F0EEE9] text-[#161615]">
               <tr>
-                <td className="py-3 pr-4 font-medium">Morceau standard</td>
+                <td className="py-3 pr-4 font-medium">Morceau SoundCloud</td>
                 <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
                   soundcloud.com/artiste/titre
                 </td>
@@ -253,7 +253,9 @@ export function BotConfigGuide({
                 </td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-medium">Lien partagé mobile</td>
+                <td className="py-3 pr-4 font-medium">
+                  Lien partagé SoundCloud
+                </td>
                 <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
                   on.soundcloud.com/abc123
                 </td>
@@ -262,9 +264,30 @@ export function BotConfigGuide({
                 </td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-medium">Playlist (/sets/)</td>
+                <td className="py-3 pr-4 font-medium">Morceau Spotify</td>
                 <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
-                  soundcloud.com/artiste/sets/nom
+                  open.spotify.com/track/...
+                </td>
+                <td className="py-3 text-[#63605A]">
+                  Récupère titre, artiste et pochette Spotify puis associe le
+                  flux audio SoundCloud correspondant en MP3.
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 pr-4 font-medium">Lien court Spotify</td>
+                <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
+                  spotify.link/abc123
+                </td>
+                <td className="py-3 text-[#63605A]">
+                  Résout la redirection vers le morceau Spotify avant extraction.
+                </td>
+              </tr>
+              <tr>
+                <td className="py-3 pr-4 font-medium">
+                  Playlist ou album (/sets/, /playlist/, /album/)
+                </td>
+                <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
+                  soundcloud.com/…/sets/… · open.spotify.com/playlist/…
                 </td>
                 <td className="py-3 text-[#63605A]">
                   Refus explicite demandant le lien d’un morceau individuel.

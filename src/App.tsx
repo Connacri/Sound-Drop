@@ -38,7 +38,7 @@ function createInitialSimulatorMessages(): SimulatorChatItem[] {
       id: 'welcome-1',
       sender: 'bot',
       kind: 'text',
-      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud (soundcloud.com/... ou on.soundcloud.com/...) pour recevoir le morceau en MP3.',
+      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud (soundcloud.com/..., on.soundcloud.com/...) ou Spotify (open.spotify.com/track/..., spotify.link/...) pour recevoir le morceau en MP3.',
       timestamp: currentTimeLabel(),
     },
   ];
@@ -108,7 +108,7 @@ export default function App() {
         if (!res.ok || !data.track) {
           setResolvedTrack(null);
           setResolveError(
-            data.error || 'Impossible de récupérer ce morceau SoundCloud.'
+            data.error || 'Impossible de récupérer ce morceau.'
           );
           return;
         }
@@ -117,7 +117,7 @@ export default function App() {
       } catch {
         setResolvedTrack(null);
         setResolveError(
-          'Erreur réseau lors de la connexion au serveur SoundCloud.'
+          'Erreur réseau lors de la connexion au serveur.'
         );
       } finally {
         setIsResolving(false);
@@ -273,10 +273,12 @@ export default function App() {
 
       <footer className="mt-12 border-t border-[#E6E4DF] bg-white">
         <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-4 px-4 py-5 text-xs text-[#63605A] sm:px-6">
-          <span>SoundDrop Bot — Extracteur SoundCloud & Bot Telegram</span>
+          <span>
+            SoundDrop Bot — Extracteur SoundCloud &amp; Spotify + Bot Telegram
+          </span>
           <span>
             Utilisation personnelle uniquement, dans le respect des droits
-            d’auteur SoundCloud.
+            d’auteur.
           </span>
         </div>
       </footer>

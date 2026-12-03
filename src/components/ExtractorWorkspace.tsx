@@ -10,7 +10,7 @@ import {
 import { useState, type FormEvent } from 'react';
 import {
   formatDurationMs,
-  parseAndValidateSoundCloudUrl,
+  parseAndValidateTrackUrl,
 } from '../lib/soundcloudUrl.ts';
 import type { BotStatus, ResolvedTrack } from '../types/bot.ts';
 import { ArtworkThumb } from './ArtworkThumb.tsx';
@@ -29,7 +29,9 @@ interface ExtractorWorkspaceProps {
   onClearError: () => void;
 }
 
-const EXAMPLE_URL = 'https://soundcloud.com/forss/flickermood';
+const SOUNDCLOUD_EXAMPLE_URL = 'https://soundcloud.com/forss/flickermood';
+const SPOTIFY_EXAMPLE_URL =
+  'https://open.spotify.com/track/2aJDlirz6v2a4HREki98cP';
 
 export function ExtractorWorkspace({
   urlInput,
@@ -53,7 +55,7 @@ export function ExtractorWorkspace({
     setLocalError(null);
     onClearError();
 
-    const validation = parseAndValidateSoundCloudUrl(urlInput);
+    const validation = parseAndValidateTrackUrl(urlInput);
     if (!validation.valid) {
       setLocalError(validation.error);
       return;
@@ -62,11 +64,11 @@ export function ExtractorWorkspace({
     await onResolveUrl(validation.url);
   };
 
-  const handleUseExample = async () => {
+  const handleUseExample = async (exampleUrl: string = SOUNDCLOUD_EXAMPLE_URL) => {
     setLocalError(null);
     onClearError();
-    onUrlInputChange(EXAMPLE_URL);
-    await onResolveUrl(EXAMPLE_URL);
+    onUrlInputChange(exampleUrl);
+    await onResolveUrl(exampleUrl);
   };
 
   const handleDownloadClick = () => {
@@ -90,12 +92,13 @@ export function ExtractorWorkspace({
     title: 'Flickermood',
     artist: 'Forss',
     durationMs: 213886,
-    permalinkUrl: EXAMPLE_URL,
+    permalinkUrl: SOUNDCLOUD_EXAMPLE_URL,
     artworkUrl: null,
     genre: 'Electronic',
     playbackCount: 976048,
     isPreviewOnly: false,
     formatLabel: 'MP3 (converti 192 kbps)',
+    sourcePlatform: 'soundcloud',
   };
 
   const botDisplayHandle = botStatus.username
@@ -113,12 +116,12 @@ export function ExtractorWorkspace({
             id="extractor-heading"
             className="headline-balance font-display text-2xl font-bold tracking-tight text-[#161615] sm:text-3xl"
           >
-            Télécharger un morceau SoundCloud en MP3
+            Télécharger un morceau SoundCloud ou Spotify en MP3
           </h1>
           <p className="mt-2 max-w-[62ch] text-sm leading-relaxed text-[#63605A]">
-            Collez le lien d’un morceau SoundCloud pour récupérer l’audio,
-            embarquer la pochette et prévisualiser la réponse envoyée par votre
-            bot Telegram.
+            Collez le lien d’un morceau SoundCloud ou Spotify pour récupérer
+            l’audio, embarquer la pochette et prévisualiser la réponse envoyée
+            par votre bot Telegram.
           </p>
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
@@ -127,7 +130,7 @@ export function ExtractorWorkspace({
                 htmlFor="sc-url-input"
                 className="block text-sm font-medium text-[#161615]"
               >
-                Lien du morceau SoundCloud
+                Lien du morceau SoundCloud ou Spotify
               </label>
               <div className="mt-2 flex flex-col gap-3 sm:flex-row">
                 <input
@@ -136,7 +139,7 @@ export function ExtractorWorkspace({
                   type="url"
                   inputMode="url"
                   autoComplete="off"
-                  placeholder="https://soundcloud.com/artiste/morceau"
+                  placeholder="https://soundcloud.com/... ou https://open.spotify.com/track/..."
                   value={urlInput}
                   onChange={(e) => {
                     onUrlInputChange(e.target.value);
@@ -164,16 +167,25 @@ export function ExtractorWorkspace({
               </div>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <p id="sc-url-hint" className="text-xs text-[#63605A]">
-                  Formats acceptés : soundcloud.com, m.soundcloud.com,
-                  on.soundcloud.com
+                  Formats acceptés : soundcloud.com, on.soundcloud.com,
+                  open.spotify.com/track, spotify.link
                 </p>
-                <button
-                  type="button"
-                  onClick={handleUseExample}
-                  className="text-xs font-medium text-[#D43E00] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
-                >
-                  Charger un exemple réel (Forss — Flickermood)
-                </button>
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleUseExample(SOUNDCLOUD_EXAMPLE_URL)}
+                    className="text-xs font-medium text-[#D43E00] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                  >
+                    Exemple SoundCloud
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUseExample(SPOTIFY_EXAMPLE_URL)}
+                    className="text-xs font-medium text-[#15803D] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]"
+                  >
+                    Exemple Spotify
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -225,7 +237,11 @@ export function ExtractorWorkspace({
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 text-xs font-medium text-[#63605A] hover:text-[#161615] whitespace-nowrap shrink-0"
                     >
-                      <span>Ouvrir sur SoundCloud</span>
+                      <span>
+                        {resolvedTrack.sourcePlatform === 'spotify'
+                          ? 'Ouvrir sur Spotify'
+                          : 'Ouvrir sur SoundCloud'}
+                      </span>
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
                   </div>
@@ -237,6 +253,12 @@ export function ExtractorWorkspace({
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums">
                       {formatDurationMs(resolvedTrack.durationMs)}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {resolvedTrack.sourcePlatform === 'spotify'
+                        ? 'Spotify (audio via SoundCloud)'
+                        : 'SoundCloud'}
                     </span>
                     {resolvedTrack.genre && (
                       <>
@@ -305,7 +327,7 @@ export function ExtractorWorkspace({
               </div>
               <button
                 type="button"
-                onClick={handleUseExample}
+                onClick={() => void handleUseExample(SOUNDCLOUD_EXAMPLE_URL)}
                 className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-4 py-2 text-xs font-semibold text-[#161615] whitespace-nowrap shrink-0 hover:bg-[#F2F0EC]"
               >
                 <Play className="h-3.5 w-3.5" aria-hidden="true" />
@@ -373,6 +395,11 @@ export function ExtractorWorkspace({
                 <p className="font-mono tabular-nums text-[#63605A]">
                   Durée : {formatDurationMs(previewTrack.durationMs)}
                 </p>
+                {previewTrack.sourcePlatform === 'spotify' && (
+                  <p className="text-[#63605A]">
+                    Source : Spotify (audio via SoundCloud)
+                  </p>
+                )}
               </div>
             </div>
           </div>

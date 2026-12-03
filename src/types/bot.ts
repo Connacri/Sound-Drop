@@ -23,6 +23,7 @@ export interface ResolvedTrack {
   playbackCount: number;
   isPreviewOnly: boolean;
   formatLabel: string;
+  sourcePlatform?: 'soundcloud' | 'spotify';
 }
 
 export type ExtractionSource = 'web' | 'telegram' | 'simulateur';

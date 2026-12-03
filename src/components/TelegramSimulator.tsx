@@ -62,7 +62,8 @@ export function TelegramSimulator({
           <p className="mt-0.5 text-xs text-[#63605A]">
             Testez les commandes <span className="font-mono">/start</span>,{' '}
             <span className="font-mono">/help</span> ou envoyez un lien
-            SoundCloud comme dans l’application Telegram ({botHandle}).
+            SoundCloud ou Spotify comme dans l’application Telegram ({botHandle}
+            ).
           </p>
         </div>
 
@@ -205,20 +206,32 @@ export function TelegramSimulator({
             }
             className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#D43E00] hover:bg-[#F2F0EC] disabled:opacity-50"
           >
-            Envoyer un lien exemple
+            Exemple SoundCloud
+          </button>
+          <button
+            type="button"
+            disabled={isSending}
+            onClick={() =>
+              void onSendMessage(
+                'https://open.spotify.com/track/2aJDlirz6v2a4HREki98cP'
+              )
+            }
+            className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#15803D] hover:bg-[#F2F0EC] disabled:opacity-50"
+          >
+            Exemple Spotify
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="flex gap-3">
           <label htmlFor="simulator-message-input" className="sr-only">
-            Message ou lien SoundCloud à envoyer au bot
+            Message ou lien SoundCloud / Spotify à envoyer au bot
           </label>
           <input
             id="simulator-message-input"
             type="text"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Collez un lien soundcloud.com/... ou tapez /help"
+            placeholder="Collez un lien SoundCloud ou Spotify, ou tapez /help"
             className="min-h-[44px] flex-1 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3.5 py-2 text-sm text-[#161615] placeholder:text-[#8A867E] focus:border-[#D43E00] focus:bg-white focus:outline-none"
           />
           <button

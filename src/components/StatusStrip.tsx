@@ -18,9 +18,9 @@ export function StatusStrip({ botStatus, extractionCount }: StatusStripProps) {
     }
     if (botStatus.running) {
       return (
-        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#15803D]">
+        <span className="inline-flex max-w-full items-center gap-1.5 text-sm font-semibold text-[#15803D]">
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>
+          <span className="min-w-0 truncate">
             {botStatus.username ? `@${botStatus.username} actif` : 'Bot actif'}
           </span>
         </span>
@@ -39,9 +39,9 @@ export function StatusStrip({ botStatus, extractionCount }: StatusStripProps) {
       aria-label="Synthèse du service"
       className="grid grid-cols-2 rounded-xl border border-[#E6E4DF] bg-white lg:grid-cols-4"
     >
-      <div className="border-r border-b border-[#E6E4DF] px-5 py-4 lg:border-b-0">
+      <div className="min-w-0 border-r border-b border-[#E6E4DF] px-5 py-4 lg:border-b-0">
         <p className="text-xs font-medium text-[#63605A]">Bot Telegram</p>
-        <div className="mt-1">{renderBotState()}</div>
+        <div className="mt-1 min-w-0">{renderBotState()}</div>
       </div>
 
       <div className="border-b border-[#E6E4DF] px-5 py-4 lg:border-r lg:border-b-0">

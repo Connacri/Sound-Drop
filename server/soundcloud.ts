@@ -17,6 +17,7 @@ import {
   type HydratedSoundCloudTrack,
   type SoundCloudTranscoding,
 } from './soundcloudHydration.ts';
+import { isAllowedSpotifyArtworkUrl } from './spotifyMatch.ts';
 
 const execFileAsync = promisify(execFile);
 const FFMPEG_BIN = process.env.FFMPEG_PATH?.trim() || 'ffmpeg';
@@ -47,6 +48,16 @@ export interface ResolvedTrackMetadata {
   playbackCount: number;
   isPreviewOnly: boolean;
   formatLabel: string;
+  sourcePlatform: 'soundcloud' | 'spotify';
+}
+
+export interface TrackMetadataOverride {
+  title?: string;
+  artist?: string;
+  durationMs?: number;
+  artworkUrl?: string | null;
+  permalinkUrl?: string;
+  sourcePlatform?: 'soundcloud' | 'spotify';
 }
 
 export interface DownloadedTrackResult {
@@ -136,6 +147,27 @@ async function fetchSoundCloudClientId(html: string, forceRefresh = false): Prom
   );
 }
 
+export async function getPublicSoundCloudClientId(
+  forceRefresh = false
+): Promise<string> {
+  if (!forceRefresh && cachedClientId && cachedClientId.expiresAt > Date.now()) {
+    return cachedClientId.value;
+  }
+
+  const res = await fetch('https://soundcloud.com', {
+    headers: {
+      'User-Agent': BROWSER_USER_AGENT,
+      Accept: 'text/html,application/xhtml+xml',
+    },
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) {
+    throw new Error('Impossible de joindre SoundCloud pour initialiser la recherche.');
+  }
+  const html = await res.text();
+  return fetchSoundCloudClientId(html, forceRefresh);
+}
+
 async function fetchTrackPageAndHydrate(rawInput: string): Promise<{
   hydrated: HydratedSoundCloudTrack;
   html: string;
@@ -193,6 +225,12 @@ async function fetchTrackPageAndHydrate(rawInput: string): Promise<{
     );
   }
 
+  if (orderTranscodings(hydrated.transcodings).length === 0) {
+    throw new Error(
+      'Ce morceau est protégé par chiffrement DRM sur SoundCloud et ne peut pas être téléchargé.'
+    );
+  }
+
   return { hydrated, html };
 }
 
@@ -218,6 +256,7 @@ function toResolvedMetadata(
     playbackCount: hydrated.playbackCount,
     isPreviewOnly: hydrated.isPreviewOnly,
     formatLabel,
+    sourcePlatform: 'soundcloud',
   };
 }
 
@@ -307,7 +346,13 @@ async function fetchBoundedBuffer(url: string, maxBytes: number): Promise<Buffer
 }
 
 async function fetchArtworkBuffer(artworkUrl: string | null): Promise<Buffer | null> {
-  if (!artworkUrl || !isAllowedSoundCloudEndpoint(artworkUrl)) return null;
+  if (
+    !artworkUrl ||
+    (!isAllowedSoundCloudEndpoint(artworkUrl) &&
+      !isAllowedSpotifyArtworkUrl(artworkUrl))
+  ) {
+    return null;
+  }
   try {
     const res = await fetch(artworkUrl, {
       headers: { 'User-Agent': BROWSER_USER_AGENT },
@@ -323,7 +368,8 @@ async function fetchArtworkBuffer(artworkUrl: string | null): Promise<Buffer | n
 }
 
 export async function downloadSoundCloudMp3(
-  rawInput: string
+  rawInput: string,
+  metadataOverride?: TrackMetadataOverride
 ): Promise<DownloadedTrackResult> {
   const { hydrated, html } = await fetchTrackPageAndHydrate(rawInput);
   const ordered = orderTranscodings(hydrated.transcodings);
@@ -336,13 +382,29 @@ export async function downloadSoundCloudMp3(
     hydrated.trackAuthorization,
     html
   );
-  const track = toResolvedMetadata(hydrated, transcoding);
+  const baseTrack = toResolvedMetadata(hydrated, transcoding);
+  const track: ResolvedTrackMetadata = {
+    ...baseTrack,
+    title: metadataOverride?.title || baseTrack.title,
+    artist: metadataOverride?.artist || baseTrack.artist,
+    durationMs: metadataOverride?.durationMs || baseTrack.durationMs,
+    artworkUrl:
+      metadataOverride?.artworkUrl !== undefined
+        ? metadataOverride.artworkUrl ?? baseTrack.artworkUrl
+        : baseTrack.artworkUrl,
+    permalinkUrl: metadataOverride?.permalinkUrl || baseTrack.permalinkUrl,
+    sourcePlatform: metadataOverride?.sourcePlatform || 'soundcloud',
+  };
   const filename = sanitizeDownloadFilename(track.artist, track.title);
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'sounddrop-'));
   try {
     const outputPath = path.join(tmpDir, 'output.mp3');
-    const coverBuffer = await fetchArtworkBuffer(track.artworkUrl);
+    const coverBuffer =
+      (await fetchArtworkBuffer(track.artworkUrl)) ??
+      (track.artworkUrl !== baseTrack.artworkUrl
+        ? await fetchArtworkBuffer(baseTrack.artworkUrl)
+        : null);
     const coverPath = path.join(tmpDir, 'cover.jpg');
     let hasCover = false;
     if (coverBuffer) {

@@ -172,12 +172,20 @@ function getTranscodingPriority(t: SoundCloudTranscoding): number {
   return 60;
 }
 
+export function isEncryptedProtocol(protocol: string): boolean {
+  return protocol.toLowerCase().includes('encrypted');
+}
+
 export function orderTranscodings(
   transcodings: SoundCloudTranscoding[]
 ): SoundCloudTranscoding[] {
   if (!transcodings.length) return [];
-  const nonSnipped = transcodings.filter((t) => !t.snipped);
-  const pool = nonSnipped.length > 0 ? nonSnipped : transcodings;
+  const unencrypted = transcodings.filter(
+    (t) => !isEncryptedProtocol(t.format.protocol)
+  );
+  if (!unencrypted.length) return [];
+  const nonSnipped = unencrypted.filter((t) => !t.snipped);
+  const pool = nonSnipped.length > 0 ? nonSnipped : unencrypted;
   return [...pool].sort(
     (a, b) => getTranscodingPriority(a) - getTranscodingPriority(b)
   );
@@ -207,11 +215,15 @@ export function formatTelegramCaption(track: {
   durationMs: number;
   permalinkUrl: string;
   isPreviewOnly?: boolean;
+  sourcePlatform?: 'soundcloud' | 'spotify';
 }): string {
   const lines = [
     `${track.artist} — ${track.title}`,
     `Durée : ${formatDurationMs(track.durationMs)}`,
   ];
+  if (track.sourcePlatform === 'spotify') {
+    lines.push('Source : Spotify (audio via SoundCloud)');
+  }
   if (track.isPreviewOnly) {
     lines.push('Note : extrait SoundCloud Go+ (30s)');
   }

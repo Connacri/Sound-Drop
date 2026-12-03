@@ -3,11 +3,11 @@ import { Bot, InputFile } from 'grammy';
 import {
   formatBytes,
   formatDurationMs,
-  parseAndValidateSoundCloudUrl,
+  parseAndValidateTrackUrl,
 } from '../src/lib/soundcloudUrl.ts';
 import { addExtractionRecord } from './historyStore.ts';
-import { downloadSoundCloudMp3 } from './soundcloud.ts';
 import { formatTelegramCaption } from './soundcloudHydration.ts';
+import { downloadTrackMp3AnyPlatform } from './trackService.ts';
 import {
   deriveWebhookSecret,
   isValidWebhookSecretHeader,
@@ -55,7 +55,7 @@ export function getWelcomeMessage(): string {
   return [
     'Bienvenue sur SoundDrop Bot.',
     '',
-    'Envoyez simplement un lien SoundCloud (soundcloud.com/... ou on.soundcloud.com/...) et je vous renverrai le morceau en fichier MP3 avec sa pochette et ses métadonnées.',
+    'Envoyez simplement un lien SoundCloud ou Spotify (soundcloud.com/..., on.soundcloud.com/... ou open.spotify.com/track/...) et je vous renverrai le morceau en fichier MP3 avec sa pochette et ses métadonnées.',
     '',
     'Commandes disponibles :',
     '/start — Afficher le message de bienvenue',
@@ -67,9 +67,10 @@ export function getHelpMessage(): string {
   return [
     'Aide SoundDrop Bot :',
     '',
-    '• Formats acceptés : liens directs vers un morceau public (soundcloud.com/artiste/titre, m.soundcloud.com/..., on.soundcloud.com/...).',
+    '• Liens SoundCloud acceptés : soundcloud.com/artiste/titre, m.soundcloud.com/..., on.soundcloud.com/...',
+    '• Liens Spotify acceptés : open.spotify.com/track/... et spotify.link/... (résolution audio via SoundCloud).',
     '• Limite Telegram : les fichiers audio envoyés dans le chat ne peuvent pas dépasser 50 Mo.',
-    '• Playlists (/sets/) : envoyez le lien d’un morceau individuel.',
+    '• Playlists et albums : envoyez le lien d’un morceau individuel.',
   ].join('\n');
 }
 
@@ -102,24 +103,26 @@ function registerHandlers(bot: Bot, token: string): void {
     const text = ctx.message.text.trim();
     if (text.startsWith('/')) {
       await ctx.reply(
-        'Commande inconnue. Envoyez un lien soundcloud.com ou tapez /help.'
+        'Commande inconnue. Envoyez un lien SoundCloud/Spotify ou tapez /help.'
       );
       return;
     }
 
-    const validation = parseAndValidateSoundCloudUrl(text);
+    const validation = parseAndValidateTrackUrl(text);
     if (!validation.valid) {
       await ctx.reply(validation.error);
       return;
     }
 
     const statusMsg = await ctx.reply(
-      'Extraction du morceau SoundCloud en cours...'
+      validation.platform === 'spotify'
+        ? 'Recherche et extraction du morceau Spotify en cours...'
+        : 'Extraction du morceau SoundCloud en cours...'
     );
 
     try {
       await ctx.replyWithChatAction('upload_document');
-      const result = await downloadSoundCloudMp3(validation.url);
+      const result = await downloadTrackMp3AnyPlatform(validation.url);
 
       if (!result.telegramSizeOk) {
         addExtractionRecord({

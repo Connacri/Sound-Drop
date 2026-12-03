@@ -3,13 +3,13 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseAndValidateSoundCloudUrl } from './src/lib/soundcloudUrl.ts';
+import { parseAndValidateTrackUrl } from './src/lib/soundcloudUrl.ts';
 import { addExtractionRecord, listExtractionRecords } from './server/historyStore.ts';
-import {
-  downloadSoundCloudMp3,
-  resolveSoundCloudTrack,
-} from './server/soundcloud.ts';
 import { formatTelegramCaption } from './server/soundcloudHydration.ts';
+import {
+  downloadTrackMp3AnyPlatform,
+  resolveTrackAnyPlatform,
+} from './server/trackService.ts';
 import {
   getBotStatus,
   getHelpMessage,
@@ -74,14 +74,14 @@ async function createApp() {
 
   app.post('/api/soundcloud/resolve', async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
-    const validation = parseAndValidateSoundCloudUrl(rawUrl);
+    const validation = parseAndValidateTrackUrl(rawUrl);
     if (!validation.valid) {
       res.status(400).json({ error: validation.error });
       return;
     }
 
     try {
-      const track = await resolveSoundCloudTrack(validation.url);
+      const track = await resolveTrackAnyPlatform(validation.url);
       res.json({
         track,
         telegramCaption: formatTelegramCaption(track),
@@ -90,7 +90,7 @@ async function createApp() {
       const message =
         err instanceof Error
           ? err.message
-          : 'Erreur lors de la résolution du morceau SoundCloud.';
+          : 'Erreur lors de la résolution du morceau.';
       res.status(422).json({ error: message });
     }
   });
@@ -99,14 +99,14 @@ async function createApp() {
     const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
     const inline = req.query.inline === '1';
 
-    const validation = parseAndValidateSoundCloudUrl(rawUrl);
+    const validation = parseAndValidateTrackUrl(rawUrl);
     if (!validation.valid) {
       res.status(400).json({ error: validation.error });
       return;
     }
 
     try {
-      const result = await downloadSoundCloudMp3(validation.url);
+      const result = await downloadTrackMp3AnyPlatform(validation.url);
 
       if (!inline) {
         addExtractionRecord({
@@ -142,7 +142,7 @@ async function createApp() {
           status: 'error',
           url: validation.url,
           title: 'Échec d’extraction',
-          artist: 'SoundCloud',
+          artist: validation.platform === 'spotify' ? 'Spotify' : 'SoundCloud',
           durationMs: 0,
           sizeBytes: null,
           artworkUrl: null,
@@ -157,7 +157,7 @@ async function createApp() {
   app.post('/api/simulator/message', async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!rawText) {
-      res.status(400).json({ error: 'Veuillez saisir une commande ou un lien SoundCloud.' });
+      res.status(400).json({ error: 'Veuillez saisir une commande ou un lien.' });
       return;
     }
 
@@ -180,12 +180,13 @@ async function createApp() {
     if (rawText.startsWith('/')) {
       res.json({
         kind: 'text',
-        replyText: 'Commande inconnue. Envoyez un lien soundcloud.com ou tapez /help.',
+        replyText:
+          'Commande inconnue. Envoyez un lien SoundCloud/Spotify ou tapez /help.',
       });
       return;
     }
 
-    const validation = parseAndValidateSoundCloudUrl(rawText);
+    const validation = parseAndValidateTrackUrl(rawText);
     if (!validation.valid) {
       res.json({
         kind: 'error',
@@ -195,7 +196,7 @@ async function createApp() {
     }
 
     try {
-      const track = await resolveSoundCloudTrack(validation.url);
+      const track = await resolveTrackAnyPlatform(validation.url);
       addExtractionRecord({
         source: 'simulateur',
         status: 'success',
@@ -217,14 +218,14 @@ async function createApp() {
       const message =
         err instanceof Error
           ? err.message
-          : 'Impossible de résoudre ce lien SoundCloud.';
+          : 'Impossible de résoudre ce lien.';
 
       addExtractionRecord({
         source: 'simulateur',
         status: 'error',
         url: validation.url,
         title: 'Échec dans le simulateur',
-        artist: 'SoundCloud',
+        artist: validation.platform === 'spotify' ? 'Spotify' : 'SoundCloud',
         durationMs: 0,
         sizeBytes: null,
         artworkUrl: null,

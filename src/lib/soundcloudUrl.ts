@@ -1,26 +1,39 @@
-export interface ValidatedSoundCloudUrl {
+export type SupportedPlatform = 'soundcloud' | 'spotify';
+
+export interface ValidatedTrackUrl {
   valid: true;
+  platform: SupportedPlatform;
   url: string;
   originalUrl: string;
   isShortLink: boolean;
   isPlaylist: boolean;
   host: string;
+  spotifyTrackId?: string;
 }
 
-export interface InvalidSoundCloudUrl {
+export interface InvalidTrackUrl {
   valid: false;
   error: string;
 }
 
-export type SoundCloudUrlValidationResult =
-  | ValidatedSoundCloudUrl
-  | InvalidSoundCloudUrl;
+export type TrackUrlValidationResult = ValidatedTrackUrl | InvalidTrackUrl;
+
+// Backwards-compatible type aliases
+export type ValidatedSoundCloudUrl = ValidatedTrackUrl;
+export type InvalidSoundCloudUrl = InvalidTrackUrl;
+export type SoundCloudUrlValidationResult = TrackUrlValidationResult;
 
 const ALLOWED_SOUNDCLOUD_HOSTS = new Set([
   'soundcloud.com',
   'www.soundcloud.com',
   'm.soundcloud.com',
   'on.soundcloud.com',
+]);
+
+const ALLOWED_SPOTIFY_HOSTS = new Set([
+  'open.spotify.com',
+  'play.spotify.com',
+  'spotify.link',
 ]);
 
 const NON_TRACK_TOP_SEGMENTS = new Set([
@@ -81,8 +94,14 @@ export function extractFirstUrlFromText(rawText: string): string | null {
     return urlMatch[0].replace(/[),.!?;:]+$/, '');
   }
 
-  if (/^(www\.|m\.|on\.)?soundcloud\.com\/\S+/i.test(trimmed)) {
-    const bareMatch = trimmed.match(/^(?:www\.|m\.|on\.)?soundcloud\.com\/[^\s<>]+/i);
+  if (
+    /^(www\.|m\.|on\.)?soundcloud\.com\/\S+/i.test(trimmed) ||
+    /^(open\.|play\.)?spotify\.com\/\S+/i.test(trimmed) ||
+    /^spotify\.link\/\S+/i.test(trimmed)
+  ) {
+    const bareMatch = trimmed.match(
+      /^(?:(?:www\.|m\.|on\.)?soundcloud\.com|(?:open\.|play\.)?spotify\.com|spotify\.link)\/[^\s<>]+/i
+    );
     if (bareMatch) {
       return `https://${bareMatch[0].replace(/[),.!?;:]+$/, '')}`;
     }
@@ -91,14 +110,76 @@ export function extractFirstUrlFromText(rawText: string): string | null {
   return trimmed;
 }
 
-export function parseAndValidateSoundCloudUrl(
+function validateSpotifyUrl(
+  normalized: URL,
+  originalUrl: string,
+  host: string
+): TrackUrlValidationResult {
+  const pathSegments = normalized.pathname
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (host === 'spotify.link') {
+    if (pathSegments.length < 1) {
+      return { valid: false, error: 'Lien court spotify.link incomplet.' };
+    }
+    return {
+      valid: true,
+      platform: 'spotify',
+      url: normalized.toString(),
+      originalUrl,
+      isShortLink: true,
+      isPlaylist: false,
+      host,
+    };
+  }
+
+  // Handle optional /intl-fr/track/<id> prefix
+  const segments =
+    pathSegments[0]?.toLowerCase().startsWith('intl-')
+      ? pathSegments.slice(1)
+      : pathSegments;
+
+  const resourceType = segments[0]?.toLowerCase();
+  const resourceId = segments[1];
+
+  if (resourceType === 'playlist' || resourceType === 'album') {
+    return {
+      valid: false,
+      error:
+        'Les playlists et albums Spotify ne sont pas pris en charge. Envoyez le lien d’un morceau individuel (/track/...).',
+    };
+  }
+
+  if (resourceType !== 'track' || !resourceId || !/^[A-Za-z0-9]{15,30}$/.test(resourceId)) {
+    return {
+      valid: false,
+      error:
+        'Lien Spotify non reconnu. Veuillez envoyer le lien d’un morceau Spotify (open.spotify.com/track/...).',
+    };
+  }
+
+  return {
+    valid: true,
+    platform: 'spotify',
+    url: `https://open.spotify.com/track/${resourceId}`,
+    originalUrl,
+    isShortLink: false,
+    isPlaylist: false,
+    host: 'open.spotify.com',
+    spotifyTrackId: resourceId,
+  };
+}
+
+export function parseAndValidateTrackUrl(
   rawInput: string
-): SoundCloudUrlValidationResult {
+): TrackUrlValidationResult {
   const extracted = extractFirstUrlFromText(rawInput);
   if (!extracted) {
     return {
       valid: false,
-      error: 'Veuillez coller un lien SoundCloud valide.',
+      error: 'Veuillez coller un lien SoundCloud ou Spotify valide.',
     };
   }
 
@@ -109,23 +190,33 @@ export function parseAndValidateSoundCloudUrl(
     return {
       valid: false,
       error:
-        'Format de lien invalide. Exemple attendu : https://soundcloud.com/artiste/morceau',
+        'Format de lien invalide. Exemple : https://soundcloud.com/artiste/morceau ou https://open.spotify.com/track/...',
     };
   }
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     return {
       valid: false,
-      error: 'Seuls les liens HTTPS ou HTTP SoundCloud sont acceptés.',
+      error: 'Seuls les liens HTTPS ou HTTP SoundCloud et Spotify sont acceptés.',
     };
   }
 
   const host = parsed.hostname.toLowerCase();
-  if (isBlockedIpOrLocalhost(host) || !ALLOWED_SOUNDCLOUD_HOSTS.has(host)) {
+  if (isBlockedIpOrLocalhost(host)) {
+    return {
+      valid: false,
+      error: 'Adresse locale ou non autorisée.',
+    };
+  }
+
+  const isSoundCloud = ALLOWED_SOUNDCLOUD_HOSTS.has(host);
+  const isSpotify = ALLOWED_SPOTIFY_HOSTS.has(host);
+
+  if (!isSoundCloud && !isSpotify) {
     return {
       valid: false,
       error:
-        'Ce lien ne pointe pas vers soundcloud.com. Seuls les liens SoundCloud officiels sont acceptés.',
+        'Ce lien ne pointe ni vers soundcloud.com ni vers open.spotify.com.',
     };
   }
 
@@ -134,6 +225,10 @@ export function parseAndValidateSoundCloudUrl(
   normalized.hash = '';
   for (const param of TRACKING_QUERY_PARAMS) {
     normalized.searchParams.delete(param);
+  }
+
+  if (isSpotify) {
+    return validateSpotifyUrl(normalized, extracted, host);
   }
 
   const pathSegments = normalized.pathname
@@ -152,6 +247,7 @@ export function parseAndValidateSoundCloudUrl(
     }
     return {
       valid: true,
+      platform: 'soundcloud',
       url: normalized.toString(),
       originalUrl: extracted,
       isShortLink: true,
@@ -193,12 +289,19 @@ export function parseAndValidateSoundCloudUrl(
 
   return {
     valid: true,
+    platform: 'soundcloud',
     url: normalized.toString(),
     originalUrl: extracted,
     isShortLink: false,
     isPlaylist: false,
     host: normalized.hostname,
   };
+}
+
+export function parseAndValidateSoundCloudUrl(
+  rawInput: string
+): TrackUrlValidationResult {
+  return parseAndValidateTrackUrl(rawInput);
 }
 
 export function formatDurationMs(ms: number): string {
@@ -231,7 +334,7 @@ export function sanitizeDownloadFilename(artist: string, title: string): string 
       .trim();
 
   const safeArtist = cleanPart(artist);
-  const safeTitle = cleanPart(title) || 'morceau-soundcloud';
+  const safeTitle = cleanPart(title) || 'morceau';
 
   const base = safeArtist ? `${safeArtist} - ${safeTitle}` : safeTitle;
   const truncated = base.slice(0, 120).trim();
