@@ -264,3 +264,36 @@ test('parseAndValidateMediaUrl validates YouTube, Facebook, TikTok, and Instagra
     'Channel - Clip2026.mp4'
   );
 });
+
+test('parseAndValidateMediaUrl accepts arbitrary public video domains while blocking local/private hosts', () => {
+  const vimeo = parseAndValidateMediaUrl('https://vimeo.com/76979871');
+  assert.equal(vimeo.valid, true);
+  if (vimeo.valid) {
+    assert.equal(vimeo.platform, 'generic');
+    assert.equal(vimeo.mediaCategory, 'video');
+    assert.equal(vimeo.url, 'https://vimeo.com/76979871');
+  }
+
+  const xPost = parseAndValidateMediaUrl('x.com/SpaceX/status/123456789?s=20');
+  assert.equal(xPost.valid, true);
+  if (xPost.valid) {
+    assert.equal(xPost.platform, 'generic');
+    assert.equal(xPost.mediaCategory, 'video');
+    assert.equal(xPost.url, 'https://x.com/SpaceX/status/123456789?s=20');
+  }
+
+  assert.equal(
+    describeDetectedMediaUrl('https://www.dailymotion.com/video/x8abcd')?.label,
+    'Lien vidéo web (dailymotion.com)'
+  );
+
+  // SSRF / non-public hosts must stay strictly blocked
+  assert.equal(parseAndValidateMediaUrl('http://127.0.0.1:8080/video.mp4').valid, false);
+  assert.equal(parseAndValidateMediaUrl('http://[::1]/video.mp4').valid, false);
+  assert.equal(parseAndValidateMediaUrl('http://[::ffff:127.0.0.1]/video.mp4').valid, false);
+  assert.equal(parseAndValidateMediaUrl('http://2130706433/video.mp4').valid, false);
+  assert.equal(parseAndValidateMediaUrl('http://redis:6379/').valid, false);
+  assert.equal(parseAndValidateMediaUrl('https://intranet.internal/video').valid, false);
+  assert.equal(parseAndValidateMediaUrl('javascript:alert(1)').valid, false);
+});
+

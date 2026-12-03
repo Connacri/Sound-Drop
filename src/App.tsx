@@ -40,7 +40,7 @@ function createInitialSimulatorMessages(): SimulatorChatItem[] {
       id: 'welcome-1',
       sender: 'bot',
       kind: 'text',
-      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud ou Spotify (morceau, playlist ou album) pour recevoir les MP3, ou un lien vidéo YouTube, Facebook, TikTok ou Instagram pour recevoir le MP4.',
+      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud ou Spotify (morceau, playlist ou album) pour recevoir les MP3, ou n’importe quel lien de site vidéo (YouTube, Facebook, TikTok, Instagram, X, Vimeo, Reddit, etc.) pour recevoir le MP4.',
       timestamp: currentTimeLabel(),
     },
   ];

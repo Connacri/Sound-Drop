@@ -33,7 +33,8 @@ export interface ResolvedVideo {
   durationMs: number;
   permalinkUrl: string;
   thumbnailUrl: string | null;
-  platform: 'youtube' | 'facebook' | 'tiktok' | 'instagram';
+  platform: 'youtube' | 'facebook' | 'tiktok' | 'instagram' | 'generic';
+  platformLabel?: string;
   resolutionLabel: string;
   formatLabel: string;
   filesizeApproxBytes: number | null;

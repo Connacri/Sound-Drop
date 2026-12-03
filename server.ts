@@ -211,7 +211,7 @@ async function createApp() {
           source: 'web',
           status: 'success',
           url: result.video.permalinkUrl || validation.url,
-          title: `${result.video.title} (${getVideoPlatformLabel(result.video.platform)})`,
+          title: `${result.video.title} (${getVideoPlatformLabel(result.video.platform, result.video.platformLabel)})`,
           artist: result.video.uploader,
           durationMs: result.video.durationMs,
           sizeBytes: result.sizeBytes,
@@ -480,7 +480,7 @@ async function createApp() {
           source: 'simulateur',
           status: 'success',
           url: video.permalinkUrl || validation.url,
-          title: `${video.title} (${getVideoPlatformLabel(video.platform)})`,
+          title: `${video.title} (${getVideoPlatformLabel(video.platform, video.platformLabel)})`,
           artist: video.uploader,
           durationMs: video.durationMs,
           sizeBytes: video.filesizeApproxBytes,
@@ -550,7 +550,7 @@ async function createApp() {
         url: validation.url,
         title: 'Échec dans le simulateur',
         artist: isVideoPlatform(validation.platform)
-          ? getVideoPlatformLabel(validation.platform)
+          ? getVideoPlatformLabel(validation.platform, validation.host)
           : validation.platform === 'spotify'
             ? 'Spotify'
             : 'SoundCloud',

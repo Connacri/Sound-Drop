@@ -3,6 +3,7 @@ import { Bot, InputFile } from 'grammy';
 import {
   formatBytes,
   formatDurationMs,
+  isVideoPlatform,
   parseAndValidateMediaUrl,
 } from '../src/lib/soundcloudUrl.ts';
 import { addExtractionRecord } from './historyStore.ts';
@@ -65,7 +66,7 @@ export function getWelcomeMessage(): string {
   return [
     'Bienvenue sur SoundDrop Bot.',
     '',
-    'Envoyez un lien SoundCloud ou Spotify (morceau, playlist, album) pour recevoir vos MP3, ou un lien vidéo YouTube, Facebook, TikTok ou Instagram pour recevoir la vidéo en MP4.',
+    'Envoyez un lien SoundCloud ou Spotify (morceau, playlist, album) pour recevoir vos MP3, ou n’importe quel lien de site vidéo (YouTube, Facebook, TikTok, Instagram, X, Vimeo, Reddit, etc.) pour recevoir la vidéo en MP4.',
     '',
     'Commandes disponibles :',
     '/start — Afficher le message de bienvenue',
@@ -78,7 +79,7 @@ export function getHelpMessage(): string {
     'Aide SoundDrop Bot :',
     '',
     '• Audio : morceaux et playlists SoundCloud (/sets/) et Spotify (/track/, /playlist/, /album/).',
-    '• Vidéo MP4 : YouTube (watch, youtu.be, Shorts), Facebook (watch, reel, fb.watch), TikTok et Instagram (reel, p, tv).',
+    '• Vidéo MP4 : YouTube, Facebook, TikTok, Instagram et tout site web contenant une vidéo publique.',
     '• Playlists : envoi séquentiel jusqu’à 20 morceaux MP3 par message.',
     '• Limite Telegram : chaque fichier envoyé dans le chat ne peut pas dépasser 50 Mo.',
   ].join('\n');
@@ -126,7 +127,9 @@ function registerHandlers(bot: Bot, token: string): void {
 
     const statusMsg = await ctx.reply(
       validation.mediaCategory === 'video'
-        ? `Extraction de la vidéo ${validation.platform.toUpperCase()} en cours...`
+        ? validation.platform === 'generic'
+          ? 'Extraction de la vidéo web en cours...'
+          : `Extraction de la vidéo ${validation.platform.toUpperCase()} en cours...`
         : validation.isPlaylist
           ? 'Analyse de la playlist en cours...'
           : validation.platform === 'spotify'
@@ -181,7 +184,7 @@ function registerHandlers(bot: Bot, token: string): void {
           source: 'telegram',
           status: 'success',
           url: vidResult.video.permalinkUrl || canonical.url,
-          title: `${vidResult.video.title} (${getVideoPlatformLabel(vidResult.video.platform)})`,
+          title: `${vidResult.video.title} (${getVideoPlatformLabel(vidResult.video.platform, vidResult.video.platformLabel)})`,
           artist: vidResult.video.uploader,
           durationMs: vidResult.video.durationMs,
           sizeBytes: vidResult.sizeBytes,
@@ -351,7 +354,11 @@ function registerHandlers(bot: Bot, token: string): void {
         status: 'error',
         url: validation.url,
         title: 'Échec de téléchargement',
-        artist: validation.platform === 'spotify' ? 'Spotify' : 'SoundCloud',
+        artist: isVideoPlatform(validation.platform)
+          ? getVideoPlatformLabel(validation.platform, validation.host)
+          : validation.platform === 'spotify'
+            ? 'Spotify'
+            : 'SoundCloud',
         durationMs: 0,
         sizeBytes: null,
         artworkUrl: null,

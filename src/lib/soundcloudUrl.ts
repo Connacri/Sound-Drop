@@ -1,4 +1,9 @@
-export type VideoPlatform = 'youtube' | 'facebook' | 'tiktok' | 'instagram';
+export type VideoPlatform =
+  | 'youtube'
+  | 'facebook'
+  | 'tiktok'
+  | 'instagram'
+  | 'generic';
 export type AudioPlatform = 'soundcloud' | 'spotify';
 export type SupportedPlatform = AudioPlatform | VideoPlatform;
 export type SpotifyResourceType = 'track' | 'playlist' | 'album';
@@ -79,7 +84,8 @@ export function isVideoPlatform(platform: SupportedPlatform): platform is VideoP
     platform === 'youtube' ||
     platform === 'facebook' ||
     platform === 'tiktok' ||
-    platform === 'instagram'
+    platform === 'instagram' ||
+    platform === 'generic'
   );
 }
 
@@ -117,23 +123,58 @@ const TRACKING_QUERY_PARAMS = [
   'sender_device',
 ];
 
-function isBlockedIpOrLocalhost(hostname: string): boolean {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+export function isBlockedIpLiteral(ipOrHost: string): boolean {
+  const lower = ipOrHost.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!lower) return true;
+
+  // Handle IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
+  const ipv4Mapped = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (ipv4Mapped) {
+    return isBlockedIpLiteral(ipv4Mapped[1]);
+  }
+
   if (
     lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '0.0.0.0' ||
     lower === '::1' ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal')
+    lower === '::' ||
+    lower.startsWith('fe80:') ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd')
   ) {
     return true;
   }
+
+  // Block integer/hex/octal obfuscated IP literals
+  if (/^\d+$/.test(lower) || /^0x[0-9a-f]+$/i.test(lower)) {
+    return true;
+  }
+
+  if (/^127\./.test(lower)) return true;
+  if (/^0\./.test(lower)) return true;
   if (/^10\./.test(lower)) return true;
   if (/^192\.168\./.test(lower)) return true;
   if (/^169\.254\./.test(lower)) return true;
   if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(lower)) return true;
-  if (/^127\./.test(lower)) return true;
+  if (/^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(lower)) return true;
+  if (/^192\.0\.0\./.test(lower) || /^192\.0\.2\./.test(lower)) return true;
+  if (/^198\.18\./.test(lower) || /^198\.19\./.test(lower)) return true;
+  return false;
+}
+
+export function isBlockedPublicHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!lower) return true;
+  if (
+    lower === 'localhost' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal') ||
+    lower.endsWith('.arpa')
+  ) {
+    return true;
+  }
+  if (isBlockedIpLiteral(lower)) return true;
+  if (!lower.includes('.')) return true;
   return false;
 }
 
@@ -147,10 +188,10 @@ export function extractFirstUrlFromText(rawText: string): string | null {
   }
 
   const bareDomainRegex =
-    /^(?:(?:www\.|m\.|on\.)?soundcloud\.com|(?:open\.|play\.)?spotify\.com|spotify\.link|(?:www\.|m\.|music\.)?youtube\.com|youtu\.be|(?:www\.|m\.|web\.)?facebook\.com|fb\.watch|(?:www\.|m\.|vm\.|vt\.)?tiktok\.com|(?:www\.|m\.)?instagram\.com|instagr\.am)\/[^\s<>]+/i;
+    /(?:^|\s)((?:[a-z0-9-]+\.)+[a-z]{2,24}\/[^\s<>"{}|\\^`[\]]+)/i;
   const bareMatch = trimmed.match(bareDomainRegex);
-  if (bareMatch) {
-    return `https://${bareMatch[0].replace(/[),.!?;:]+$/, '')}`;
+  if (bareMatch?.[1]) {
+    return `https://${bareMatch[1].replace(/[),.!?;:]+$/, '')}`;
   }
 
   return trimmed;
@@ -467,8 +508,7 @@ function parseAndValidateInternal(
   if (!extracted) {
     return {
       valid: false,
-      error:
-        'Veuillez coller un lien SoundCloud, Spotify, YouTube, Facebook, TikTok ou Instagram valide.',
+      error: 'Veuillez coller un lien URL valide (https://...).',
     };
   }
 
@@ -479,7 +519,7 @@ function parseAndValidateInternal(
     return {
       valid: false,
       error:
-        'Format de lien invalide. Collez une URL SoundCloud, Spotify, YouTube, Facebook, TikTok ou Instagram.',
+        'Format de lien invalide. Collez une URL publique commençant par https:// ou un domaine avec chemin (ex. vimeo.com/...).',
     };
   }
 
@@ -491,25 +531,28 @@ function parseAndValidateInternal(
   }
 
   const host = parsed.hostname.toLowerCase();
-  if (isBlockedIpOrLocalhost(host)) {
+  if (isBlockedPublicHost(host)) {
     return {
       valid: false,
-      error: 'Adresse locale ou non autorisée.',
+      error: 'Adresse locale, privée ou non autorisée.',
     };
   }
 
   const normalized = new URL(parsed.toString());
-  normalized.protocol = 'https:';
+  normalized.username = '';
+  normalized.password = '';
   normalized.hash = '';
   for (const param of TRACKING_QUERY_PARAMS) {
     normalized.searchParams.delete(param);
   }
 
   if (ALLOWED_SPOTIFY_HOSTS.has(host)) {
+    normalized.protocol = 'https:';
     return validateSpotifyUrl(normalized, extracted, host, allowPlaylists);
   }
 
   if (ALLOWED_YOUTUBE_HOSTS.has(host)) {
+    normalized.protocol = 'https:';
     if (!allowVideos) {
       return {
         valid: false,
@@ -520,6 +563,7 @@ function parseAndValidateInternal(
   }
 
   if (ALLOWED_FACEBOOK_HOSTS.has(host)) {
+    normalized.protocol = 'https:';
     if (!allowVideos) {
       return {
         valid: false,
@@ -530,6 +574,7 @@ function parseAndValidateInternal(
   }
 
   if (ALLOWED_TIKTOK_HOSTS.has(host)) {
+    normalized.protocol = 'https:';
     if (!allowVideos) {
       return {
         valid: false,
@@ -540,6 +585,7 @@ function parseAndValidateInternal(
   }
 
   if (ALLOWED_INSTAGRAM_HOSTS.has(host)) {
+    normalized.protocol = 'https:';
     if (!allowVideos) {
       return {
         valid: false,
@@ -550,12 +596,26 @@ function parseAndValidateInternal(
   }
 
   if (!ALLOWED_SOUNDCLOUD_HOSTS.has(host)) {
+    if (!allowVideos) {
+      return {
+        valid: false,
+        error:
+          'Ce lien doit être traité via le champ unique ou la route vidéo.',
+      };
+    }
     return {
-      valid: false,
-      error:
-        'Domaine non pris en charge. Plateformes acceptées : SoundCloud, Spotify, YouTube, Facebook, TikTok et Instagram.',
+      valid: true,
+      platform: 'generic',
+      mediaCategory: 'video',
+      url: normalized.toString(),
+      originalUrl: extracted,
+      isShortLink: false,
+      isPlaylist: false,
+      host,
     };
   }
+
+  normalized.protocol = 'https:';
 
   const pathSegments = normalized.pathname
     .split('/')
@@ -679,6 +739,12 @@ export function describeDetectedMediaUrl(
           kind: 'video',
           label: 'Vidéo / Reel Instagram détecté',
         };
+      case 'generic':
+        return {
+          platform: 'generic',
+          kind: 'video',
+          label: `Lien vidéo web (${parsed.host.replace(/^www\./, '')})`,
+        };
     }
   }
 
@@ -752,7 +818,7 @@ export function formatBytes(bytes: number): string {
 export function sanitizeDownloadFilename(
   artist: string,
   title: string,
-  ext: 'mp3' | 'mp4' = 'mp3'
+  ext: 'mp3' | 'mp4' | 'webm' = 'mp3'
 ): string {
   const cleanPart = (value: string) =>
     value
@@ -761,7 +827,7 @@ export function sanitizeDownloadFilename(
       .trim();
 
   const safeArtist = cleanPart(artist);
-  const safeTitle = cleanPart(title) || (ext === 'mp4' ? 'video' : 'morceau');
+  const safeTitle = cleanPart(title) || (ext === 'mp3' ? 'morceau' : 'video');
 
   const base = safeArtist ? `${safeArtist} - ${safeTitle}` : safeTitle;
   const truncated = base.slice(0, 120).trim();

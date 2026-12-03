@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
+import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
+  isBlockedIpLiteral,
   isVideoPlatform,
   parseAndValidateMediaUrl,
   sanitizeDownloadFilename,
@@ -127,10 +129,38 @@ function validateVideoInput(rawInput: string): {
   }
   if (!isVideoPlatform(validated.platform)) {
     throw new Error(
-      'Ce lien n’est pas une vidéo YouTube, Facebook, TikTok ou Instagram.'
+      'Ce lien correspond à un flux audio SoundCloud ou Spotify.'
     );
   }
   return { url: validated.url, platform: validated.platform };
+}
+
+async function assertPublicDnsResolution(targetUrl: string): Promise<void> {
+  let hostname = '';
+  try {
+    hostname = new URL(targetUrl).hostname;
+  } catch {
+    throw new Error('URL vidéo invalide.');
+  }
+  if (!hostname || isBlockedIpLiteral(hostname)) {
+    throw new Error('Adresse locale ou privée non autorisée.');
+  }
+  try {
+    const records = await dns.lookup(hostname, { all: true });
+    if (!records || records.length === 0) {
+      throw new Error('Nom de domaine introuvable.');
+    }
+    for (const rec of records) {
+      if (isBlockedIpLiteral(rec.address)) {
+        throw new Error('Adresse locale ou privée non autorisée.');
+      }
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('non autorisée')) {
+      throw err;
+    }
+    throw new Error(`Impossible de joindre le domaine ${hostname}.`);
+  }
 }
 
 function extractStderrMessage(err: unknown): string {
@@ -147,6 +177,7 @@ export async function resolveVideoMetadata(
   rawInput: string
 ): Promise<ResolvedVideo> {
   const { url, platform } = validateVideoInput(rawInput);
+  await assertPublicDnsResolution(url);
   const now = Date.now();
   const cached = metaCache.get(url);
   if (cached && cached.expiresAt > now) {
@@ -221,7 +252,7 @@ export interface DownloadedVideoResult {
   buffer: Buffer;
   sizeBytes: number;
   filename: string;
-  mimeType: 'video/mp4' | 'audio/mpeg';
+  mimeType: 'video/mp4' | 'video/webm' | 'audio/mpeg';
   telegramSizeOk: boolean;
 }
 
@@ -230,6 +261,7 @@ export async function downloadVideoMedia(
   options: { audioOnly?: boolean; telegramTarget?: boolean } = {}
 ): Promise<DownloadedVideoResult> {
   const { url, platform } = validateVideoInput(rawInput);
+  await assertPublicDnsResolution(url);
   const audioOnly = Boolean(options.audioOnly);
   const telegramTarget = Boolean(options.telegramTarget);
   const cacheKey = `${url}|audio=${audioOnly}|tg=${telegramTarget}`;
@@ -254,8 +286,8 @@ export async function downloadVideoMedia(
       const formatSelector = audioOnly
         ? 'bestaudio/best'
         : telegramTarget
-          ? 'bv*[filesize<45M][ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[filesize<45M][ext=mp4][vcodec^=h264][format_id!=download]/b[filesize<45M][ext=mp4][vcodec^=avc]/b[filesize<45M][ext=mp4][vcodec^=h264]/bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[ext=mp4][vcodec^=h264]/b[ext=mp4]/b'
-          : 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b';
+          ? 'bv*[filesize<45M][ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[filesize<45M][ext=mp4][vcodec^=h264][format_id!=download]/b[filesize<45M][ext=mp4][vcodec^=avc]/b[filesize<45M][ext=mp4][vcodec^=h264]/bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b'
+          : 'bv*[ext=mp4][vcodec^=avc]+ba[ext=m4a]/bv*[ext=mp4][vcodec^=h264]+ba[ext=m4a]/b[ext=mp4][vcodec^=avc]/b[ext=mp4][vcodec^=h264][format_id!=download]/b[ext=mp4][vcodec^=h264]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
 
       const args = [
         '--no-warnings',
@@ -333,15 +365,24 @@ export async function downloadVideoMedia(
       const rawMeta = jsonLine
         ? (JSON.parse(jsonLine) as Record<string, unknown>)
         : {};
+      const actualExt = path.extname(mediaFile).toLowerCase();
+      const resolvedExt: 'mp3' | 'mp4' | 'webm' = audioOnly
+        ? 'mp3'
+        : actualExt === '.webm'
+          ? 'webm'
+          : 'mp4';
+
       const video = parseYtDlpVideoJson(rawMeta, platform, url);
       if (audioOnly) {
         video.formatLabel = 'MP3 extrait (192 kbps)';
+      } else if (resolvedExt === 'webm') {
+        video.formatLabel = 'WebM (VP9 / Opus)';
       }
 
       const filename = sanitizeDownloadFilename(
         video.uploader,
         video.title,
-        audioOnly ? 'mp3' : 'mp4'
+        resolvedExt
       );
 
       const result: DownloadedVideoResult = {
@@ -349,7 +390,11 @@ export async function downloadVideoMedia(
         buffer,
         sizeBytes: buffer.byteLength,
         filename,
-        mimeType: audioOnly ? 'audio/mpeg' : 'video/mp4',
+        mimeType: audioOnly
+          ? 'audio/mpeg'
+          : resolvedExt === 'webm'
+            ? 'video/webm'
+            : 'video/mp4',
         telegramSizeOk: buffer.byteLength <= TELEGRAM_MAX_AUDIO_BYTES,
       };
 

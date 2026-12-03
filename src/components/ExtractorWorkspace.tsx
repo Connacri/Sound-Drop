@@ -56,7 +56,11 @@ const FACEBOOK_EXAMPLE_URL =
 
 const ZIP_BATCH_SIZE = 25;
 
-function getPlatformDisplayName(platform: SupportedPlatform): string {
+function getPlatformDisplayName(
+  platform: SupportedPlatform,
+  customLabel?: string,
+  permalinkUrl?: string
+): string {
   switch (platform) {
     case 'youtube':
       return 'YouTube';
@@ -70,6 +74,16 @@ function getPlatformDisplayName(platform: SupportedPlatform): string {
       return 'Spotify';
     case 'soundcloud':
       return 'SoundCloud';
+    case 'generic':
+      if (customLabel?.trim()) return customLabel.trim();
+      if (permalinkUrl) {
+        try {
+          return new URL(permalinkUrl).hostname.replace(/^www\./i, '');
+        } catch {
+          return 'Site web';
+        }
+      }
+      return 'Site web';
   }
 }
 
@@ -207,8 +221,8 @@ export function ExtractorWorkspace({
           </h1>
           <p className="mt-2 max-w-[64ch] text-sm leading-relaxed text-[#63605A]">
             Un seul champ pour tout coller : morceau ou playlist SoundCloud et
-            Spotify en MP3/ZIP, ou vidéo YouTube, Facebook, TikTok et Instagram
-            en MP4.
+            Spotify en MP3/ZIP, ou vidéo depuis YouTube, Facebook, TikTok,
+            Instagram et tout site web public en MP4.
           </p>
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
@@ -217,7 +231,7 @@ export function ExtractorWorkspace({
                 htmlFor="sc-url-input"
                 className="block text-sm font-medium text-[#161615]"
               >
-                Lien unique (SoundCloud, Spotify, YouTube, Facebook, TikTok, Instagram)
+                Lien unique (audio, playlist ou n’importe quel site vidéo)
               </label>
               <div className="mt-2 flex flex-col gap-3 sm:flex-row">
                 <input
@@ -226,7 +240,7 @@ export function ExtractorWorkspace({
                   type="url"
                   inputMode="url"
                   autoComplete="off"
-                  placeholder="https://... (SoundCloud, Spotify, YouTube, TikTok, Facebook, Instagram)"
+                  placeholder="https://... (SoundCloud, Spotify, YouTube, TikTok, X, Vimeo, Reddit, tout site vidéo)"
                   value={urlInput}
                   onChange={(e) => {
                     onUrlInputChange(e.target.value);
@@ -274,7 +288,7 @@ export function ExtractorWorkspace({
                 >
                   {detectedHint
                     ? `Détection auto : ${detectedHint.label}`
-                    : 'Champ unique : détection auto audio, playlist ou vidéo (SoundCloud, Spotify, YouTube, Facebook, TikTok, Instagram)'}
+                    : 'Champ unique : détection auto audio, playlist ou vidéo sur tous les domaines web publics'}
                 </p>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <button
@@ -372,7 +386,12 @@ export function ExtractorWorkspace({
                       className="inline-flex items-center gap-1 text-xs font-medium text-[#63605A] hover:text-[#161615] whitespace-nowrap shrink-0"
                     >
                       <span>
-                        Ouvrir sur {getPlatformDisplayName(resolvedVideo.platform)}
+                        Ouvrir sur{' '}
+                        {getPlatformDisplayName(
+                          resolvedVideo.platform,
+                          resolvedVideo.platformLabel,
+                          resolvedVideo.permalinkUrl
+                        )}
                       </span>
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                     </a>
@@ -391,7 +410,13 @@ export function ExtractorWorkspace({
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span>{getPlatformDisplayName(resolvedVideo.platform)}</span>
+                    <span>
+                      {getPlatformDisplayName(
+                        resolvedVideo.platform,
+                        resolvedVideo.platformLabel,
+                        resolvedVideo.permalinkUrl
+                      )}
+                    </span>
                     {resolvedVideo.resolutionLabel && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -732,8 +757,8 @@ export function ExtractorWorkspace({
                   Aucun média analysé pour le moment
                 </p>
                 <p className="mt-0.5 text-xs text-[#63605A]">
-                  Collez une URL SoundCloud, Spotify, YouTube, Facebook, TikTok
-                  ou Instagram ci-dessus ou chargez un exemple.
+                  Collez n’importe quelle URL publique contenant de l’audio ou de
+                  la vidéo ci-dessus, ou chargez un exemple.
                 </p>
               </div>
               <button
@@ -811,7 +836,12 @@ export function ExtractorWorkspace({
                     {resolvedVideo.uploader} — {resolvedVideo.title}
                   </p>
                   <p className="text-[#63605A]">
-                    Plateforme : {getPlatformDisplayName(resolvedVideo.platform)}{' '}
+                    Plateforme :{' '}
+                    {getPlatformDisplayName(
+                      resolvedVideo.platform,
+                      resolvedVideo.platformLabel,
+                      resolvedVideo.permalinkUrl
+                    )}{' '}
                     · {resolvedVideo.resolutionLabel} · MP4
                   </p>
                 </div>

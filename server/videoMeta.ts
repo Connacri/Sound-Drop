@@ -1,4 +1,8 @@
-import { formatDurationMs, type VideoPlatform } from '../src/lib/soundcloudUrl.ts';
+import {
+  formatDurationMs,
+  isBlockedPublicHost,
+  type VideoPlatform,
+} from '../src/lib/soundcloudUrl.ts';
 import type { ResolvedVideo } from '../src/types/bot.ts';
 
 const ALLOWED_VIDEO_THUMBNAIL_SUFFIXES = [
@@ -16,13 +20,18 @@ const ALLOWED_VIDEO_THUMBNAIL_SUFFIXES = [
 ];
 
 export function isAllowedVideoThumbnailUrl(
-  rawUrl: string | null | undefined
+  rawUrl: string | null | undefined,
+  platform: VideoPlatform = 'youtube'
 ): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
+    if (isBlockedPublicHost(host)) return false;
+    if (platform === 'generic') {
+      return true;
+    }
     return ALLOWED_VIDEO_THUMBNAIL_SUFFIXES.some(
       (suffix) => host === suffix.slice(1) || host.endsWith(suffix)
     );
@@ -31,7 +40,10 @@ export function isAllowedVideoThumbnailUrl(
   }
 }
 
-export function getVideoPlatformLabel(platform: VideoPlatform): string {
+export function getVideoPlatformLabel(
+  platform: VideoPlatform,
+  customLabel?: string
+): string {
   switch (platform) {
     case 'youtube':
       return 'YouTube';
@@ -41,6 +53,24 @@ export function getVideoPlatformLabel(platform: VideoPlatform): string {
       return 'TikTok';
     case 'instagram':
       return 'Instagram';
+    case 'generic':
+      return customLabel?.trim() || 'Vidéo Web';
+  }
+}
+
+function deriveGenericPlatformLabel(
+  payload: Record<string, unknown>,
+  fallbackUrl: string
+): string {
+  const extractor =
+    typeof payload.extractor_key === 'string' ? payload.extractor_key.trim() : '';
+  if (extractor && extractor.toLowerCase() !== 'generic') {
+    return extractor;
+  }
+  try {
+    return new URL(fallbackUrl).hostname.replace(/^www\./i, '');
+  } catch {
+    return 'Vidéo Web';
   }
 }
 
@@ -49,6 +79,11 @@ export function parseYtDlpVideoJson(
   platform: VideoPlatform,
   fallbackUrl: string
 ): ResolvedVideo {
+  const platformLabel =
+    platform === 'generic'
+      ? deriveGenericPlatformLabel(payload, fallbackUrl)
+      : getVideoPlatformLabel(platform);
+
   const id =
     typeof payload.id === 'string' && payload.id.trim()
       ? payload.id.trim()
@@ -56,12 +91,12 @@ export function parseYtDlpVideoJson(
   const title =
     typeof payload.title === 'string' && payload.title.trim()
       ? payload.title.trim()
-      : `Vidéo ${getVideoPlatformLabel(platform)}`;
+      : `Vidéo ${platformLabel}`;
   const uploader =
     (typeof payload.uploader === 'string' && payload.uploader.trim()) ||
     (typeof payload.channel === 'string' && payload.channel.trim()) ||
     (typeof payload.creator === 'string' && payload.creator.trim()) ||
-    getVideoPlatformLabel(platform);
+    platformLabel;
 
   const durationSec = Number(payload.duration);
   const durationMs =
@@ -72,13 +107,13 @@ export function parseYtDlpVideoJson(
   let thumbnailUrl: string | null = null;
   if (
     typeof payload.thumbnail === 'string' &&
-    isAllowedVideoThumbnailUrl(payload.thumbnail)
+    isAllowedVideoThumbnailUrl(payload.thumbnail, platform)
   ) {
     thumbnailUrl = payload.thumbnail;
   } else if (Array.isArray(payload.thumbnails)) {
     const reversed = [...(payload.thumbnails as Array<{ url?: string }>)].reverse();
     for (const thumb of reversed) {
-      if (isAllowedVideoThumbnailUrl(thumb?.url)) {
+      if (isAllowedVideoThumbnailUrl(thumb?.url, platform)) {
         thumbnailUrl = thumb.url as string;
         break;
       }
@@ -99,7 +134,8 @@ export function parseYtDlpVideoJson(
 
   const webpageUrl =
     typeof payload.webpage_url === 'string' &&
-    payload.webpage_url.startsWith('https://')
+    (payload.webpage_url.startsWith('https://') ||
+      payload.webpage_url.startsWith('http://'))
       ? payload.webpage_url
       : fallbackUrl;
 
@@ -111,6 +147,7 @@ export function parseYtDlpVideoJson(
     permalinkUrl: webpageUrl,
     thumbnailUrl,
     platform,
+    platformLabel,
     resolutionLabel,
     formatLabel: 'MP4 (H.264 / AAC)',
     filesizeApproxBytes,
@@ -156,17 +193,32 @@ export function mapYtDlpErrorToFrench(
     return `Cette vidéo ${getVideoPlatformLabel(platform)} est privée, supprimée ou indisponible.`;
   }
 
+  if (
+    lower.includes('unsupported url') ||
+    lower.includes('no video formats found') ||
+    lower.includes('no media') ||
+    lower.includes('unable to extract')
+  ) {
+    return 'Aucune vidéo publique téléchargeable n’a été détectée sur cette page web.';
+  }
+
   if (lower.includes('http error 429') || lower.includes('rate limit')) {
     return `${getVideoPlatformLabel(platform)} limite temporairement les requêtes. Réessayez dans quelques instants.`;
   }
 
-  return `Impossible d’extraire cette vidéo ${getVideoPlatformLabel(platform)}. Vérifiez que le lien est public et valide.`;
+  if (lower.includes('http error 403') || lower.includes('http error 404')) {
+    return `Ce site web a refusé l’accès (403/404) ou cette page est introuvable.`;
+  }
+
+  return platform === 'generic'
+    ? 'Impossible d’extraire une vidéo depuis ce lien. Vérifiez que la page contient une vidéo publique accessible.'
+    : `Impossible d’extraire cette vidéo ${getVideoPlatformLabel(platform)}. Vérifiez que le lien est public et valide.`;
 }
 
 export function formatVideoTelegramCaption(video: ResolvedVideo): string {
   const lines = [
     `${video.uploader} — ${video.title}`,
-    `Plateforme : ${getVideoPlatformLabel(video.platform)}`,
+    `Plateforme : ${getVideoPlatformLabel(video.platform, video.platformLabel)}`,
   ];
   if (video.durationMs > 0) {
     lines.push(`Durée : ${formatDurationMs(video.durationMs)}`);

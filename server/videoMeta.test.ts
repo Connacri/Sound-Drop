@@ -96,3 +96,38 @@ test('formatVideoTelegramCaption builds concise French video caption', () => {
   assert.match(caption, /Plateforme : Facebook/);
   assert.match(caption, /1:14/);
 });
+
+test('generic platform allows public HTTPS thumbnails, derives extractor label, and maps unsupported URLs cleanly', () => {
+  assert.equal(
+    isAllowedVideoThumbnailUrl('https://i.vimeocdn.com/video/123.jpg', 'generic'),
+    true
+  );
+  assert.equal(
+    isAllowedVideoThumbnailUrl('https://127.0.0.1/bad.jpg', 'generic'),
+    false
+  );
+
+  const parsed = parseYtDlpVideoJson(
+    {
+      id: '76979871',
+      title: 'The New Vimeo Player',
+      uploader: 'Vimeo',
+      duration: 62,
+      extractor_key: 'Vimeo',
+      thumbnail: 'https://i.vimeocdn.com/video/123.jpg',
+      webpage_url: 'https://vimeo.com/76979871',
+    },
+    'generic',
+    'https://vimeo.com/76979871'
+  );
+  assert.equal(parsed.platform, 'generic');
+  assert.equal(parsed.platformLabel, 'Vimeo');
+  assert.equal(parsed.thumbnailUrl, 'https://i.vimeocdn.com/video/123.jpg');
+
+  const unsupportedMsg = mapYtDlpErrorToFrench(
+    'ERROR: Unsupported URL: https://example.com/no-video',
+    'generic'
+  );
+  assert.match(unsupportedMsg, /Aucune vidéo publique/);
+});
+

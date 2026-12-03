@@ -67,9 +67,8 @@ export function TelegramSimulator({
           </h1>
           <p className="mt-0.5 text-xs text-[#63605A]">
             Testez <span className="font-mono">/start</span>,{' '}
-            <span className="font-mono">/help</span> ou envoyez un lien
-            SoundCloud, Spotify, YouTube, Facebook, TikTok ou Instagram (
-            {botHandle}).
+            <span className="font-mono">/help</span> ou envoyez n’importe quel
+            lien SoundCloud, Spotify ou site vidéo web ({botHandle}).
           </p>
         </div>
 
@@ -425,7 +424,7 @@ export function TelegramSimulator({
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              placeholder="Collez un lien (SoundCloud, Spotify, YouTube, TikTok, Facebook, Instagram), ou tapez /help"
+              placeholder="Collez n’importe quel lien audio ou vidéo (SoundCloud, Spotify, YouTube, TikTok, X, Vimeo, site web...), ou tapez /help"
               className="min-h-[44px] flex-1 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3.5 py-2 text-sm text-[#161615] placeholder:text-[#8A867E] focus:border-[#D43E00] focus:bg-white focus:outline-none"
             />
             <button

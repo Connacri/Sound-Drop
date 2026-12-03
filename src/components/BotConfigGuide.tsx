@@ -38,7 +38,7 @@ const SETUP_STEPS = [
     number: '04.',
     title: 'Envoyer un lien audio, playlist ou vidéo au bot',
     description:
-      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien SoundCloud (titre ou /sets/), Spotify (track, playlist ou album), YouTube, Facebook, TikTok ou Instagram. Le bot détecte automatiquement le média et renvoie MP3 ou MP4.',
+      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien SoundCloud (titre ou /sets/), Spotify (track, playlist ou album), YouTube, Facebook, TikTok, Instagram ou tout autre site contenant une vidéo publique. Le bot détecte automatiquement le média et renvoie MP3 ou MP4.',
   },
 ];
 
@@ -175,8 +175,8 @@ export function BotConfigGuide({
             <span className="font-mono font-semibold">TELEGRAM_BOT_TOKEN</span>{' '}
             dans les Secrets de votre espace AI Studio puis redémarrez le
             serveur. En attendant, l’extracteur web et le simulateur Telegram
-            fonctionnent déjà avec de vrais liens SoundCloud, Spotify, YouTube,
-            Facebook, TikTok et Instagram.
+            fonctionnent déjà avec de vrais liens SoundCloud, Spotify et tout
+            site vidéo public.
           </div>
         )}
 
@@ -298,18 +298,18 @@ export function BotConfigGuide({
               </tr>
               <tr>
                 <td className="py-3 pr-4 font-medium">
-                  Vidéo (YouTube, Facebook, TikTok &amp; Instagram)
+                  Vidéo (YouTube, Facebook, TikTok, Instagram &amp; tout site web)
                 </td>
                 <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
-                  youtube.com · youtu.be · fb.watch · tiktok.com · instagram.com/reel
+                  youtube.com · fb.watch · tiktok.com · x.com · vimeo.com · reddit.com · …
                 </td>
                 <td className="py-3 text-[#63605A]">
-                  Sur Telegram : extrait la vidéo en MP4 (jusqu’à 49 Mo) et
-                  l’envoie directement dans le chat. Sur le web : lecteur vidéo +
-                  téléchargement MP4 ou audio seul MP3 (jusqu’à 60 Mo). Variable
-                  optionnelle <span className="font-mono">YTDLP_COOKIES_B64</span>{' '}
-                  supportée si YouTube/Instagram exigent une session depuis
-                  l’hébergeur.
+                  Accepte tous les domaines publics contenant une vidéo (flux
+                  directs, HLS ou plateformes sociales). Sur Telegram : envoi en
+                  MP4 jusqu’à 49 Mo. Sur le web : lecteur + téléchargement MP4 ou
+                  audio MP3 jusqu’à 60 Mo. Variable optionnelle{' '}
+                  <span className="font-mono">YTDLP_COOKIES_B64</span> si
+                  YouTube/Instagram exigent une session depuis l’hébergeur.
                 </td>
               </tr>
               <tr>
