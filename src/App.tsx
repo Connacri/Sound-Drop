@@ -9,6 +9,7 @@ import type {
   ActiveTab,
   BotStatus,
   ExtractionRecord,
+  ResolvedPlaylist,
   ResolvedTrack,
   SimulatorChatItem,
 } from './types/bot.ts';
@@ -38,7 +39,7 @@ function createInitialSimulatorMessages(): SimulatorChatItem[] {
       id: 'welcome-1',
       sender: 'bot',
       kind: 'text',
-      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud (soundcloud.com/..., on.soundcloud.com/...) ou Spotify (open.spotify.com/track/..., spotify.link/...) pour recevoir le morceau en MP3.',
+      text: 'Bienvenue sur SoundDrop Bot.\n\nEnvoyez un lien SoundCloud (morceau ou playlist /sets/) ou Spotify (morceau, playlist ou album) pour recevoir les MP3.',
       timestamp: currentTimeLabel(),
     },
   ];
@@ -51,6 +52,8 @@ export default function App() {
 
   const [urlInput, setUrlInput] = useState('');
   const [resolvedTrack, setResolvedTrack] = useState<ResolvedTrack | null>(null);
+  const [resolvedPlaylist, setResolvedPlaylist] =
+    useState<ResolvedPlaylist | null>(null);
   const [isResolving, setIsResolving] = useState(false);
   const [resolveError, setResolveError] = useState<string | null>(null);
 
@@ -101,21 +104,39 @@ export default function App() {
           body: JSON.stringify({ url: cleanUrl }),
         });
         const data = (await res.json()) as {
+          kind?: 'track' | 'playlist';
           track?: ResolvedTrack;
+          playlist?: ResolvedPlaylist;
           error?: string;
         };
 
-        if (!res.ok || !data.track) {
+        if (!res.ok) {
           setResolvedTrack(null);
+          setResolvedPlaylist(null);
           setResolveError(
-            data.error || 'Impossible de récupérer ce morceau.'
+            data.error || 'Impossible de récupérer ce lien.'
           );
           return;
         }
 
-        setResolvedTrack(data.track);
+        if (data.kind === 'playlist' && data.playlist) {
+          setResolvedTrack(null);
+          setResolvedPlaylist(data.playlist);
+          return;
+        }
+
+        if (data.track) {
+          setResolvedPlaylist(null);
+          setResolvedTrack(data.track);
+          return;
+        }
+
+        setResolvedTrack(null);
+        setResolvedPlaylist(null);
+        setResolveError(data.error || 'Impossible de récupérer ce lien.');
       } catch {
         setResolvedTrack(null);
+        setResolvedPlaylist(null);
         setResolveError(
           'Erreur réseau lors de la connexion au serveur.'
         );
@@ -145,9 +166,10 @@ export default function App() {
           body: JSON.stringify({ text }),
         });
         const data = (await res.json()) as {
-          kind?: 'text' | 'audio' | 'error';
+          kind?: 'text' | 'audio' | 'playlist' | 'error';
           replyText?: string;
           track?: ResolvedTrack;
+          playlist?: ResolvedPlaylist;
           error?: string;
         };
 
@@ -160,6 +182,7 @@ export default function App() {
             data.error ||
             'Une erreur est survenue lors du traitement.',
           track: data.track,
+          playlist: data.playlist,
           timestamp: currentTimeLabel(),
         };
         setSimMessages((prev) => [...prev, botMsg]);
@@ -231,6 +254,7 @@ export default function App() {
               urlInput={urlInput}
               onUrlInputChange={setUrlInput}
               resolvedTrack={resolvedTrack}
+              resolvedPlaylist={resolvedPlaylist}
               onTrackResolved={setResolvedTrack}
               botStatus={botStatus}
               onDownloadTriggered={() => void fetchHistory()}

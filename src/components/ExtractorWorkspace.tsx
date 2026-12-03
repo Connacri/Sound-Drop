@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Download,
   ExternalLink,
+  FolderArchive,
   Loader2,
   MessageSquare,
   Play,
@@ -9,16 +10,23 @@ import {
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import {
+  describeDetectedMediaUrl,
   formatDurationMs,
-  parseAndValidateTrackUrl,
+  parseAndValidateMediaUrl,
 } from '../lib/soundcloudUrl.ts';
-import type { BotStatus, ResolvedTrack } from '../types/bot.ts';
+import type {
+  BotStatus,
+  PlaylistTrackItem,
+  ResolvedPlaylist,
+  ResolvedTrack,
+} from '../types/bot.ts';
 import { ArtworkThumb } from './ArtworkThumb.tsx';
 
 interface ExtractorWorkspaceProps {
   urlInput: string;
   onUrlInputChange: (value: string) => void;
   resolvedTrack: ResolvedTrack | null;
+  resolvedPlaylist: ResolvedPlaylist | null;
   onTrackResolved: (track: ResolvedTrack | null) => void;
   botStatus: BotStatus;
   onDownloadTriggered: () => void;
@@ -32,11 +40,17 @@ interface ExtractorWorkspaceProps {
 const SOUNDCLOUD_EXAMPLE_URL = 'https://soundcloud.com/forss/flickermood';
 const SPOTIFY_EXAMPLE_URL =
   'https://open.spotify.com/track/2aJDlirz6v2a4HREki98cP';
+const SC_PLAYLIST_EXAMPLE_URL = 'https://soundcloud.com/forss/sets/soulhack';
+const SP_PLAYLIST_EXAMPLE_URL =
+  'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M';
+
+const ZIP_BATCH_SIZE = 25;
 
 export function ExtractorWorkspace({
   urlInput,
   onUrlInputChange,
   resolvedTrack,
+  resolvedPlaylist,
   botStatus,
   onDownloadTriggered,
   onOpenInSimulator,
@@ -47,15 +61,19 @@ export function ExtractorWorkspace({
 }: ExtractorWorkspaceProps) {
   const [localError, setLocalError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [activePlaylistAudio, setActivePlaylistAudio] =
+    useState<PlaylistTrackItem | null>(null);
 
   const activeError = localError || errorMessage;
+  const detectedHint = describeDetectedMediaUrl(urlInput);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setLocalError(null);
     onClearError();
+    setActivePlaylistAudio(null);
 
-    const validation = parseAndValidateTrackUrl(urlInput);
+    const validation = parseAndValidateMediaUrl(urlInput);
     if (!validation.valid) {
       setLocalError(validation.error);
       return;
@@ -67,6 +85,7 @@ export function ExtractorWorkspace({
   const handleUseExample = async (exampleUrl: string = SOUNDCLOUD_EXAMPLE_URL) => {
     setLocalError(null);
     onClearError();
+    setActivePlaylistAudio(null);
     onUrlInputChange(exampleUrl);
     await onResolveUrl(exampleUrl);
   };
@@ -105,6 +124,34 @@ export function ExtractorWorkspace({
     ? `@${botStatus.username}`
     : '@SoundDropBot';
 
+  const downloadablePlaylistTracks = resolvedPlaylist
+    ? resolvedPlaylist.tracks.filter((t) => t.downloadable)
+    : [];
+
+  const zipBatches: Array<{ offset: number; label: string; href: string }> = [];
+  if (resolvedPlaylist && downloadablePlaylistTracks.length > 0) {
+    for (
+      let offset = 0;
+      offset < downloadablePlaylistTracks.length;
+      offset += ZIP_BATCH_SIZE
+    ) {
+      const end = Math.min(
+        offset + ZIP_BATCH_SIZE,
+        downloadablePlaylistTracks.length
+      );
+      zipBatches.push({
+        offset,
+        label:
+          downloadablePlaylistTracks.length > ZIP_BATCH_SIZE
+            ? `ZIP (${offset + 1}–${end})`
+            : `Télécharger toute la playlist (.zip · ${downloadablePlaylistTracks.length} MP3)`,
+        href: `/api/playlist/download?url=${encodeURIComponent(
+          resolvedPlaylist.permalinkUrl
+        )}&offset=${offset}&limit=${ZIP_BATCH_SIZE}`,
+      });
+    }
+  }
+
   return (
     <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
       <section
@@ -116,12 +163,12 @@ export function ExtractorWorkspace({
             id="extractor-heading"
             className="headline-balance font-display text-2xl font-bold tracking-tight text-[#161615] sm:text-3xl"
           >
-            Télécharger un morceau SoundCloud ou Spotify en MP3
+            Télécharger un morceau ou une playlist en MP3
           </h1>
           <p className="mt-2 max-w-[62ch] text-sm leading-relaxed text-[#63605A]">
-            Collez le lien d’un morceau SoundCloud ou Spotify pour récupérer
-            l’audio, embarquer la pochette et prévisualiser la réponse envoyée
-            par votre bot Telegram.
+            Un seul champ pour tout coller : morceau, playlist ou album
+            SoundCloud et Spotify. Récupérez les MP3 avec pochette ou toute la
+            playlist en archive ZIP.
           </p>
 
           <form onSubmit={handleSubmit} noValidate className="mt-6 space-y-4">
@@ -130,7 +177,7 @@ export function ExtractorWorkspace({
                 htmlFor="sc-url-input"
                 className="block text-sm font-medium text-[#161615]"
               >
-                Lien du morceau SoundCloud ou Spotify
+                Lien unique SoundCloud ou Spotify (morceau, playlist ou album)
               </label>
               <div className="mt-2 flex flex-col gap-3 sm:flex-row">
                 <input
@@ -139,7 +186,7 @@ export function ExtractorWorkspace({
                   type="url"
                   inputMode="url"
                   autoComplete="off"
-                  placeholder="https://soundcloud.com/... ou https://open.spotify.com/track/..."
+                  placeholder="https://soundcloud.com/... ou https://open.spotify.com/..."
                   value={urlInput}
                   onChange={(e) => {
                     onUrlInputChange(e.target.value);
@@ -161,29 +208,58 @@ export function ExtractorWorkspace({
                       <span>Analyse...</span>
                     </>
                   ) : (
-                    <span>Extraire l’audio</span>
+                    <span>
+                      {detectedHint?.kind === 'playlist'
+                        ? 'Charger la playlist'
+                        : 'Extraire l’audio'}
+                    </span>
                   )}
                 </button>
               </div>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                <p id="sc-url-hint" className="text-xs text-[#63605A]">
-                  Formats acceptés : soundcloud.com, on.soundcloud.com,
-                  open.spotify.com/track, spotify.link
+                <p
+                  id="sc-url-hint"
+                  data-testid="detected-media-hint"
+                  className={`text-xs ${
+                    detectedHint
+                      ? detectedHint.platform === 'spotify'
+                        ? 'font-medium text-[#15803D]'
+                        : 'font-medium text-[#D43E00]'
+                      : 'text-[#63605A]'
+                  }`}
+                >
+                  {detectedHint
+                    ? `Détection auto : ${detectedHint.label}`
+                    : 'Champ unique : détection auto morceau ou playlist (SoundCloud & Spotify)'}
                 </p>
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <button
                     type="button"
                     onClick={() => void handleUseExample(SOUNDCLOUD_EXAMPLE_URL)}
                     className="text-xs font-medium text-[#D43E00] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
                   >
-                    Exemple SoundCloud
+                    Titre SoundCloud
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUseExample(SC_PLAYLIST_EXAMPLE_URL)}
+                    className="text-xs font-medium text-[#D43E00] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                  >
+                    Playlist SoundCloud
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleUseExample(SPOTIFY_EXAMPLE_URL)}
                     className="text-xs font-medium text-[#15803D] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]"
                   >
-                    Exemple Spotify
+                    Titre Spotify
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleUseExample(SP_PLAYLIST_EXAMPLE_URL)}
+                    className="text-xs font-medium text-[#15803D] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]"
+                  >
+                    Playlist Spotify
                   </button>
                 </div>
               </div>
@@ -208,7 +284,7 @@ export function ExtractorWorkspace({
         <div className="mt-8 border-t border-[#E6E4DF] pt-6">
           {isResolving ? (
             <div
-              aria-label="Chargement des métadonnées du morceau"
+              aria-label="Chargement des métadonnées"
               className="flex animate-pulse items-center gap-4"
             >
               <div className="h-24 w-24 shrink-0 rounded-lg bg-[#ECEAE4]" />
@@ -216,6 +292,174 @@ export function ExtractorWorkspace({
                 <div className="h-5 w-2/3 rounded bg-[#ECEAE4]" />
                 <div className="h-4 w-1/2 rounded bg-[#ECEAE4]" />
                 <div className="h-9 w-40 rounded bg-[#ECEAE4]" />
+              </div>
+            </div>
+          ) : resolvedPlaylist ? (
+            <div className="space-y-5" data-testid="resolved-playlist-card">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                <ArtworkThumb
+                  src={resolvedPlaylist.artworkUrl}
+                  alt={`Pochette de ${resolvedPlaylist.title}`}
+                  sizeClass="h-24 w-24"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 className="truncate font-display text-lg font-bold text-[#161615]">
+                      {resolvedPlaylist.title}
+                    </h2>
+                    <a
+                      href={resolvedPlaylist.permalinkUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#63605A] hover:text-[#161615] whitespace-nowrap shrink-0"
+                    >
+                      <span>
+                        {resolvedPlaylist.sourcePlatform === 'spotify'
+                          ? 'Ouvrir sur Spotify'
+                          : 'Ouvrir sur SoundCloud'}
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  </div>
+
+                  <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-[#63605A]">
+                    <span className="font-medium text-[#161615]">
+                      {resolvedPlaylist.artist}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">
+                      {resolvedPlaylist.tracks.length} morceau
+                      {resolvedPlaylist.tracks.length > 1 ? 'x' : ''}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {resolvedPlaylist.sourcePlatform === 'spotify'
+                        ? resolvedPlaylist.resourceType === 'album'
+                          ? 'Album Spotify (audio via SoundCloud)'
+                          : 'Playlist Spotify (audio via SoundCloud)'
+                        : 'Playlist SoundCloud'}
+                    </span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {zipBatches.map((batch) => (
+                  <a
+                    key={batch.offset}
+                    href={batch.href}
+                    download
+                    onClick={handleDownloadClick}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#2E2E2B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#161615]"
+                  >
+                    {isDownloading ? (
+                      <Loader2
+                        className="h-4 w-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <FolderArchive className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>{batch.label}</span>
+                  </a>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenInSimulator(resolvedPlaylist.permalinkUrl)
+                  }
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                >
+                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                  <span>Simuler dans Telegram</span>
+                </button>
+              </div>
+
+              {activePlaylistAudio && (
+                <div className="rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-3">
+                  <p className="mb-2 truncate text-xs font-medium text-[#161615]">
+                    Lecture : {activePlaylistAudio.artist} —{' '}
+                    {activePlaylistAudio.title}
+                  </p>
+                  <audio
+                    controls
+                    autoPlay
+                    src={`/api/soundcloud/download?url=${encodeURIComponent(
+                      activePlaylistAudio.permalinkUrl
+                    )}&inline=1`}
+                    className="h-9 w-full"
+                    aria-label={`Écouter ${activePlaylistAudio.title}`}
+                  />
+                </div>
+              )}
+
+              <div className="max-h-[320px] divide-y divide-[#F0EEE9] overflow-y-auto rounded-lg border border-[#E6E4DF]">
+                {resolvedPlaylist.tracks.map((item) => (
+                  <div
+                    key={`${item.index}-${item.id}`}
+                    className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm hover:bg-[#FAF9F6]"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span className="w-6 shrink-0 font-mono text-xs tabular-nums text-[#8A867E]">
+                        {String(item.index).padStart(2, '0')}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-[#161615]">
+                          {item.title}
+                        </p>
+                        <p className="truncate text-xs text-[#63605A]">
+                          {item.artist}
+                          {item.durationMs > 0 && (
+                            <>
+                              {' '}
+                              ·{' '}
+                              <span className="font-mono tabular-nums">
+                                {formatDurationMs(item.durationMs)}
+                              </span>
+                            </>
+                          )}
+                          {item.statusNote && (
+                            <span className="text-[#B45309]">
+                              {' '}
+                              · {item.statusNote}
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    {item.downloadable ? (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setActivePlaylistAudio(item)}
+                          aria-label={`Écouter ${item.title}`}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#D8D5CE] bg-white px-2.5 py-1 text-xs font-medium text-[#161615] hover:bg-[#F2F0EC]"
+                        >
+                          <Play className="h-3 w-3" aria-hidden="true" />
+                          <span>Écouter</span>
+                        </button>
+                        <a
+                          href={`/api/soundcloud/download?url=${encodeURIComponent(
+                            item.permalinkUrl
+                          )}`}
+                          download
+                          onClick={handleDownloadClick}
+                          aria-label={`Télécharger ${item.title} en MP3`}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-md bg-[#FAF9F6] px-2.5 py-1 text-xs font-semibold text-[#D43E00] hover:bg-[#F2F0EC]"
+                        >
+                          <Download className="h-3 w-3" aria-hidden="true" />
+                          <span>MP3</span>
+                        </a>
+                      </div>
+                    ) : (
+                      <span className="shrink-0 text-xs text-[#8A867E]">
+                        Indisponible
+                      </span>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           ) : resolvedTrack ? (
@@ -318,11 +562,11 @@ export function ExtractorWorkspace({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-medium text-[#161615]">
-                  Aucun morceau analysé pour le moment
+                  Aucun morceau ou playlist analysé pour le moment
                 </p>
                 <p className="mt-0.5 text-xs text-[#63605A]">
-                  Collez une URL ci-dessus ou chargez l’exemple pour écouter et
-                  télécharger le fichier MP3.
+                  Collez une URL SoundCloud ou Spotify ci-dessus (titre ou
+                  playlist) ou chargez un exemple.
                 </p>
               </div>
               <button
@@ -349,9 +593,11 @@ export function ExtractorWorkspace({
                 Aperçu Telegram
               </h2>
               <p className="text-xs text-[#63605A]">
-                {resolvedTrack
-                  ? 'Message généré pour ce morceau'
-                  : 'Aperçu type d’une réponse du bot'}
+                {resolvedPlaylist
+                  ? 'Envoi séquentiel généré pour cette playlist'
+                  : resolvedTrack
+                    ? 'Message généré pour ce morceau'
+                    : 'Aperçu type d’une réponse du bot'}
               </p>
             </div>
             <span className="font-mono text-xs text-[#63605A]">
@@ -359,57 +605,111 @@ export function ExtractorWorkspace({
             </span>
           </div>
 
-          <div className="mt-4 space-y-3 rounded-lg bg-[#EDF1F5] p-4">
-            <div className="ml-auto max-w-[88%] rounded-xl rounded-br-sm bg-[#DDF4C8] px-3.5 py-2.5 text-xs text-[#161615]">
-              <p className="break-all font-mono text-[11px] leading-relaxed text-[#14532D]">
-                {previewTrack.permalinkUrl}
-              </p>
-              <p className="mt-1 text-right font-mono text-[10px] tabular-nums text-[#4D7C0F]">
-                11:52
-              </p>
-            </div>
-
-            <div className="mr-auto max-w-[92%] rounded-xl rounded-bl-sm bg-white p-3.5 text-xs text-[#161615]">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0284C7] text-white">
-                  <Play className="ml-0.5 h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-[#161615]">
-                    {previewTrack.title}
-                  </p>
-                  <p className="truncate text-[11px] text-[#63605A]">
-                    {previewTrack.artist} ·{' '}
-                    <span className="font-mono tabular-nums">
-                      {formatDurationMs(previewTrack.durationMs)}
-                    </span>{' '}
-                    · MP3
-                  </p>
-                </div>
+          {resolvedPlaylist ? (
+            <div className="mt-4 space-y-3 rounded-lg bg-[#EDF1F5] p-4">
+              <div className="ml-auto max-w-[88%] rounded-xl rounded-br-sm bg-[#DDF4C8] px-3.5 py-2.5 text-xs text-[#161615]">
+                <p className="break-all font-mono text-[11px] leading-relaxed text-[#14532D]">
+                  {resolvedPlaylist.permalinkUrl}
+                </p>
+                <p className="mt-1 text-right font-mono text-[10px] tabular-nums text-[#4D7C0F]">
+                  11:52
+                </p>
               </div>
 
-              <div className="mt-3 border-t border-[#F0EEE9] pt-2.5 text-[11px] leading-relaxed text-[#3F3E3A]">
-                <p>
-                  {previewTrack.artist} — {previewTrack.title}
+              <div className="mr-auto max-w-[92%] rounded-xl rounded-bl-sm bg-white p-3.5 text-xs text-[#161615]">
+                <p className="font-semibold text-[#161615]">
+                  Playlist « {resolvedPlaylist.title} » (
+                  {downloadablePlaylistTracks.length} morceaux)
                 </p>
-                <p className="font-mono tabular-nums text-[#63605A]">
-                  Durée : {formatDurationMs(previewTrack.durationMs)}
+                <p className="mt-0.5 text-[11px] text-[#63605A]">
+                  Envoi automatique des MP3 dans le chat :
                 </p>
-                {previewTrack.sourcePlatform === 'spotify' && (
-                  <p className="text-[#63605A]">
-                    Source : Spotify (audio via SoundCloud)
-                  </p>
-                )}
+
+                <div className="mt-2.5 space-y-2 border-t border-[#F0EEE9] pt-2.5">
+                  {downloadablePlaylistTracks.slice(0, 3).map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2.5 text-[11px]"
+                    >
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#0284C7] text-white">
+                        <Play className="ml-0.5 h-3 w-3" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-medium text-[#161615]">
+                          {item.title}
+                        </p>
+                        <p className="truncate text-[#63605A]">
+                          {item.artist} · MP3
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                  {downloadablePlaylistTracks.length > 3 && (
+                    <p className="text-[11px] text-[#63605A]">
+                      +{downloadablePlaylistTracks.length - 3} autres morceaux
+                      envoyés à la suite…
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="mt-4 space-y-3 rounded-lg bg-[#EDF1F5] p-4">
+              <div className="ml-auto max-w-[88%] rounded-xl rounded-br-sm bg-[#DDF4C8] px-3.5 py-2.5 text-xs text-[#161615]">
+                <p className="break-all font-mono text-[11px] leading-relaxed text-[#14532D]">
+                  {previewTrack.permalinkUrl}
+                </p>
+                <p className="mt-1 text-right font-mono text-[10px] tabular-nums text-[#4D7C0F]">
+                  11:52
+                </p>
+              </div>
+
+              <div className="mr-auto max-w-[92%] rounded-xl rounded-bl-sm bg-white p-3.5 text-xs text-[#161615]">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0284C7] text-white">
+                    <Play className="ml-0.5 h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-semibold text-[#161615]">
+                      {previewTrack.title}
+                    </p>
+                    <p className="truncate text-[11px] text-[#63605A]">
+                      {previewTrack.artist} ·{' '}
+                      <span className="font-mono tabular-nums">
+                        {formatDurationMs(previewTrack.durationMs)}
+                      </span>{' '}
+                      · MP3
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-3 border-t border-[#F0EEE9] pt-2.5 text-[11px] leading-relaxed text-[#3F3E3A]">
+                  <p>
+                    {previewTrack.artist} — {previewTrack.title}
+                  </p>
+                  <p className="font-mono tabular-nums text-[#63605A]">
+                    Durée : {formatDurationMs(previewTrack.durationMs)}
+                  </p>
+                  {previewTrack.sourcePlatform === 'spotify' && (
+                    <p className="text-[#63605A]">
+                      Source : Spotify (audio via SoundCloud)
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#E6E4DF] pt-4 text-xs text-[#63605A]">
           <span>Extraction MP3 automatique sur Telegram</span>
           <button
             type="button"
-            onClick={() => onOpenInSimulator(previewTrack.permalinkUrl)}
+            onClick={() =>
+              onOpenInSimulator(
+                resolvedPlaylist?.permalinkUrl || previewTrack.permalinkUrl
+              )
+            }
             className="inline-flex items-center gap-1.5 font-semibold text-[#D43E00] whitespace-nowrap shrink-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />

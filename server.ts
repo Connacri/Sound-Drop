@@ -1,14 +1,24 @@
+import { ZipArchive, type ArchiverError } from 'archiver';
 import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseAndValidateTrackUrl } from './src/lib/soundcloudUrl.ts';
+import {
+  parseAndValidateMediaUrl,
+  parseAndValidateTrackUrl,
+  sanitizeArchiveName,
+  sanitizeZipEntryFilename,
+} from './src/lib/soundcloudUrl.ts';
 import { addExtractionRecord, listExtractionRecords } from './server/historyStore.ts';
+import {
+  MAX_ZIP_PLAYLIST_TRACKS,
+  resolvePlaylistAnyPlatform,
+} from './server/playlistService.ts';
 import { formatTelegramCaption } from './server/soundcloudHydration.ts';
 import {
   downloadTrackMp3AnyPlatform,
-  resolveTrackAnyPlatform,
+  resolveMediaAnyPlatform,
 } from './server/trackService.ts';
 import {
   getBotStatus,
@@ -74,23 +84,32 @@ async function createApp() {
 
   app.post('/api/soundcloud/resolve', async (req, res) => {
     const rawUrl = typeof req.body?.url === 'string' ? req.body.url : '';
-    const validation = parseAndValidateTrackUrl(rawUrl);
+    const validation = parseAndValidateMediaUrl(rawUrl);
     if (!validation.valid) {
       res.status(400).json({ error: validation.error });
       return;
     }
 
     try {
-      const track = await resolveTrackAnyPlatform(validation.url);
+      const resolved = await resolveMediaAnyPlatform(validation.url);
+      if (resolved.kind === 'playlist') {
+        res.json({
+          kind: 'playlist',
+          playlist: resolved.playlist,
+        });
+        return;
+      }
+
       res.json({
-        track,
-        telegramCaption: formatTelegramCaption(track),
+        kind: 'track',
+        track: resolved.track,
+        telegramCaption: formatTelegramCaption(resolved.track),
       });
     } catch (err) {
       const message =
         err instanceof Error
           ? err.message
-          : 'Erreur lors de la résolution du morceau.';
+          : 'Erreur lors de la résolution du lien.';
       res.status(422).json({ error: message });
     }
   });
@@ -154,6 +173,155 @@ async function createApp() {
     }
   });
 
+  app.get('/api/playlist/download', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+    const rawOffset = Number(req.query.offset);
+    const offset = Number.isInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+    const rawLimit = Number(req.query.limit);
+    const limit =
+      Number.isInteger(rawLimit) && rawLimit > 0
+        ? Math.min(rawLimit, MAX_ZIP_PLAYLIST_TRACKS)
+        : MAX_ZIP_PLAYLIST_TRACKS;
+
+    const validation = parseAndValidateMediaUrl(rawUrl);
+    if (!validation.valid) {
+      res.status(400).json({ error: validation.error });
+      return;
+    }
+
+    let clientClosed = false;
+    req.on('close', () => {
+      clientClosed = true;
+    });
+
+    try {
+      const playlist = await resolvePlaylistAnyPlatform(validation.url);
+      const downloadable = playlist.tracks.filter((t) => t.downloadable);
+      const batch = downloadable.slice(offset, offset + limit);
+
+      if (batch.length === 0) {
+        res.status(422).json({
+          error: 'Aucun morceau téléchargeable dans cette playlist.',
+        });
+        return;
+      }
+
+      const usedNames = new Set<string>();
+      const skippedNotes: string[] = playlist.tracks
+        .filter((t) => !t.downloadable)
+        .map((t) => `${t.index}. ${t.artist} - ${t.title} : ${t.statusNote || 'indisponible'}`);
+
+      let archive: ZipArchive | null = null;
+      let totalZipBytes = 0;
+      const MAX_ZIP_BYTES = 250 * 1024 * 1024;
+      let addedCount = 0;
+
+      for (const item of batch) {
+        if (clientClosed) break;
+
+        try {
+          const result = await downloadTrackMp3AnyPlatform(item.permalinkUrl);
+          if (clientClosed) break;
+
+          if (totalZipBytes + result.sizeBytes > MAX_ZIP_BYTES) {
+            skippedNotes.push(
+              `${item.index}. ${item.artist} - ${item.title} : limite ZIP (250 Mo) atteinte`
+            );
+            break;
+          }
+
+          if (!archive) {
+            const archiveName = sanitizeArchiveName(playlist.title);
+            res.setHeader('Content-Type', 'application/zip');
+            res.setHeader(
+              'Content-Disposition',
+              buildContentDisposition(archiveName, false)
+            );
+            res.setHeader('Cache-Control', 'no-store');
+
+            archive = new ZipArchive({ store: true });
+            archive.on('error', (archiveErr: ArchiverError) => {
+              console.error('Archive stream error:', archiveErr);
+              if (!res.headersSent) {
+                res.status(500).json({ error: 'Erreur lors de la création du ZIP.' });
+              } else {
+                res.end();
+              }
+            });
+            archive.pipe(res);
+          }
+
+          const entryName = sanitizeZipEntryFilename(
+            result.track.artist,
+            result.track.title,
+            usedNames,
+            item.index
+          );
+          archive.append(result.buffer, { name: entryName });
+          totalZipBytes += result.sizeBytes;
+          addedCount += 1;
+        } catch (trackErr) {
+          const reason =
+            trackErr instanceof Error ? trackErr.message : 'Erreur inconnue';
+          skippedNotes.push(`${item.index}. ${item.artist} - ${item.title} : ${reason}`);
+        }
+      }
+
+      if (!archive || addedCount === 0) {
+        if (!res.headersSent) {
+          res.status(422).json({
+            error:
+              'Aucun morceau de cette playlist n’a pu être extrait en MP3 (pistes protégées par DRM ou indisponibles).',
+          });
+        }
+        return;
+      }
+
+      const remainingCount = Math.max(0, downloadable.length - (offset + batch.length));
+      if (skippedNotes.length > 0 || remainingCount > 0) {
+        const lines = [
+          `Playlist : ${playlist.title} (${playlist.artist})`,
+          `Morceaux extraits dans ce ZIP : ${addedCount}/${batch.length}`,
+        ];
+        if (remainingCount > 0) {
+          lines.push(
+            `Morceaux suivants non inclus dans cette tranche : ${remainingCount} (utilisez offset=${offset + batch.length}).`
+          );
+        }
+        if (skippedNotes.length > 0) {
+          lines.push('', 'Morceaux ignorés :', ...skippedNotes);
+        }
+        archive.append(Buffer.from(lines.join('\n'), 'utf8'), {
+          name: '_RESUME_PLAYLIST.txt',
+        });
+      }
+
+      await archive.finalize();
+
+      addExtractionRecord({
+        source: 'web',
+        status: 'success',
+        url: playlist.permalinkUrl,
+        title: `Playlist : ${playlist.title} (${addedCount} MP3)`,
+        artist: playlist.artist,
+        durationMs: 0,
+        sizeBytes: totalZipBytes,
+        artworkUrl: playlist.artworkUrl,
+        errorMessage: null,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Erreur lors du téléchargement de la playlist.';
+      if (!res.headersSent) {
+        res.status(422).json({ error: message });
+      } else {
+        res.end();
+      }
+    }
+  });
+
   app.post('/api/simulator/message', async (req, res) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!rawText) {
@@ -186,7 +354,7 @@ async function createApp() {
       return;
     }
 
-    const validation = parseAndValidateTrackUrl(rawText);
+    const validation = parseAndValidateMediaUrl(rawText);
     if (!validation.valid) {
       res.json({
         kind: 'error',
@@ -196,7 +364,33 @@ async function createApp() {
     }
 
     try {
-      const track = await resolveTrackAnyPlatform(validation.url);
+      const resolved = await resolveMediaAnyPlatform(validation.url);
+
+      if (resolved.kind === 'playlist') {
+        const pl = resolved.playlist;
+        const downloadableCount = pl.tracks.filter((t) => t.downloadable).length;
+
+        addExtractionRecord({
+          source: 'simulateur',
+          status: 'success',
+          url: pl.permalinkUrl || validation.url,
+          title: `Playlist : ${pl.title} (${downloadableCount} titres)`,
+          artist: pl.artist,
+          durationMs: 0,
+          sizeBytes: null,
+          artworkUrl: pl.artworkUrl,
+          errorMessage: null,
+        });
+
+        res.json({
+          kind: 'playlist',
+          replyText: `Playlist « ${pl.title} » (${downloadableCount} morceau${downloadableCount > 1 ? 'x' : ''} téléchargeables).`,
+          playlist: pl,
+        });
+        return;
+      }
+
+      const track = resolved.track;
       addExtractionRecord({
         source: 'simulateur',
         status: 'success',
@@ -234,7 +428,7 @@ async function createApp() {
 
       res.json({
         kind: 'error',
-        replyText: `Impossible de télécharger ce morceau : ${message}`,
+        replyText: `Impossible de traiter ce lien : ${message}`,
       });
     }
   });

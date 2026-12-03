@@ -9,6 +9,16 @@ export interface SpotifyTrackMetadata {
   permalinkUrl: string;
 }
 
+export interface SpotifyPlaylistMetadata {
+  id: string;
+  resourceType: 'playlist' | 'album';
+  title: string;
+  artist: string;
+  artworkUrl: string | null;
+  permalinkUrl: string;
+  tracks: SpotifyTrackMetadata[];
+}
+
 export interface SoundCloudSearchCandidate {
   id: number;
   title: string;
@@ -39,10 +49,22 @@ export function isAllowedSpotifyArtworkUrl(rawUrl: string | null | undefined): b
   }
 }
 
-export function extractSpotifyEmbedMetadata(
-  html: string,
-  trackId: string
-): SpotifyTrackMetadata | null {
+function pickLargestAllowedSpotifyImage(
+  images: Array<{ url?: string; maxWidth?: number }> | undefined
+): string | null {
+  if (!Array.isArray(images)) return null;
+  const sorted = [...images].sort(
+    (a, b) => (Number(b?.maxWidth) || 0) - (Number(a?.maxWidth) || 0)
+  );
+  for (const img of sorted) {
+    if (isAllowedSpotifyArtworkUrl(img?.url)) {
+      return img.url as string;
+    }
+  }
+  return null;
+}
+
+function parseNextDataEntity(html: string): Record<string, unknown> | null {
   const nextDataMatch = html.match(
     /<script id="__NEXT_DATA__" type="application\/json">([\s\S]*?)<\/script>/
   );
@@ -60,6 +82,14 @@ export function extractSpotifyEmbedMetadata(
   const state = pageProps?.state as Record<string, unknown> | undefined;
   const data = state?.data as Record<string, unknown> | undefined;
   const entity = data?.entity as Record<string, unknown> | undefined;
+  return entity ?? null;
+}
+
+export function extractSpotifyEmbedMetadata(
+  html: string,
+  trackId: string
+): SpotifyTrackMetadata | null {
+  const entity = parseNextDataEntity(html);
   if (!entity) return null;
 
   const rawTitle =
@@ -78,10 +108,9 @@ export function extractSpotifyEmbedMetadata(
   const durationMs = Number(entity.duration) || 0;
 
   const visualIdentity = entity.visualIdentity as
-    | { image?: Array<{ url?: string }> }
+    | { image?: Array<{ url?: string; maxWidth?: number }> }
     | undefined;
-  const rawCover = visualIdentity?.image?.[0]?.url ?? null;
-  const artworkUrl = isAllowedSpotifyArtworkUrl(rawCover) ? rawCover : null;
+  const artworkUrl = pickLargestAllowedSpotifyImage(visualIdentity?.image);
 
   return {
     id: trackId,
@@ -90,6 +119,74 @@ export function extractSpotifyEmbedMetadata(
     durationMs,
     artworkUrl,
     permalinkUrl: `https://open.spotify.com/track/${trackId}`,
+  };
+}
+
+export function extractSpotifyPlaylistEmbedMetadata(
+  html: string,
+  resourceType: 'playlist' | 'album',
+  resourceId: string
+): SpotifyPlaylistMetadata | null {
+  const entity = parseNextDataEntity(html);
+  if (!entity) return null;
+
+  const rawTitle =
+    (typeof entity.title === 'string' && entity.title.trim()) ||
+    (typeof entity.name === 'string' && entity.name.trim()) ||
+    '';
+  if (!rawTitle) return null;
+
+  const artist =
+    typeof entity.subtitle === 'string' && entity.subtitle.trim()
+      ? entity.subtitle.replace(/\u00a0/g, ' ').trim()
+      : 'Spotify';
+
+  const visualIdentity = entity.visualIdentity as
+    | { image?: Array<{ url?: string; maxWidth?: number }> }
+    | undefined;
+  const artworkUrl = pickLargestAllowedSpotifyImage(visualIdentity?.image);
+
+  const rawTrackList = Array.isArray(entity.trackList)
+    ? (entity.trackList as Array<Record<string, unknown>>)
+    : [];
+
+  const tracks: SpotifyTrackMetadata[] = [];
+  for (const item of rawTrackList) {
+    if (!item || typeof item !== 'object') continue;
+    const uri = typeof item.uri === 'string' ? item.uri : '';
+    const uriMatch = uri.match(/^spotify:track:([A-Za-z0-9]{15,30})$/);
+    if (!uriMatch) continue;
+
+    const trackId = uriMatch[1];
+    const title =
+      typeof item.title === 'string' && item.title.trim()
+        ? item.title.replace(/\u00a0/g, ' ').trim()
+        : '';
+    if (!title) continue;
+
+    const trackArtist =
+      typeof item.subtitle === 'string' && item.subtitle.trim()
+        ? item.subtitle.replace(/\u00a0/g, ' ').trim()
+        : artist;
+
+    tracks.push({
+      id: trackId,
+      title,
+      artist: trackArtist,
+      durationMs: Number(item.duration) || 0,
+      artworkUrl,
+      permalinkUrl: `https://open.spotify.com/track/${trackId}`,
+    });
+  }
+
+  return {
+    id: resourceId,
+    resourceType,
+    title: rawTitle.replace(/\u00a0/g, ' ').trim(),
+    artist,
+    artworkUrl,
+    permalinkUrl: `https://open.spotify.com/${resourceType}/${resourceId}`,
+    tracks,
   };
 }
 

@@ -16,7 +16,7 @@ const ALLOWED_SPOTIFY_REDIRECT_HOSTS = new Set([
   'spotify.link',
 ]);
 
-async function resolveSafeSpotifyRedirects(initialUrl: string): Promise<string> {
+export async function resolveSafeSpotifyRedirects(initialUrl: string): Promise<string> {
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop < 4; hop += 1) {

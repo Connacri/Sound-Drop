@@ -26,6 +26,32 @@ export interface ResolvedTrack {
   sourcePlatform?: 'soundcloud' | 'spotify';
 }
 
+export interface PlaylistTrackItem {
+  index: number;
+  id: string;
+  title: string;
+  artist: string;
+  durationMs: number;
+  permalinkUrl: string;
+  artworkUrl: string | null;
+  sourcePlatform: 'soundcloud' | 'spotify';
+  downloadable: boolean;
+  statusNote: string | null;
+}
+
+export interface ResolvedPlaylist {
+  id: string;
+  title: string;
+  artist: string;
+  permalinkUrl: string;
+  artworkUrl: string | null;
+  trackCount: number;
+  sourcePlatform: 'soundcloud' | 'spotify';
+  resourceType: 'playlist' | 'album';
+  tracks: PlaylistTrackItem[];
+  truncated: boolean;
+}
+
 export type ExtractionSource = 'web' | 'telegram' | 'simulateur';
 export type ExtractionStatus = 'success' | 'error';
 
@@ -48,6 +74,7 @@ export interface SimulatorChatItem {
   sender: 'user' | 'bot';
   text: string;
   timestamp: string;
-  kind?: 'text' | 'audio' | 'error';
+  kind?: 'text' | 'audio' | 'playlist' | 'error';
   track?: ResolvedTrack;
+  playlist?: ResolvedPlaylist;
 }

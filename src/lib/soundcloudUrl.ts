@@ -1,4 +1,5 @@
 export type SupportedPlatform = 'soundcloud' | 'spotify';
+export type SpotifyResourceType = 'track' | 'playlist' | 'album';
 
 export interface ValidatedTrackUrl {
   valid: true;
@@ -9,6 +10,8 @@ export interface ValidatedTrackUrl {
   isPlaylist: boolean;
   host: string;
   spotifyTrackId?: string;
+  spotifyResourceType?: SpotifyResourceType;
+  spotifyId?: string;
 }
 
 export interface InvalidTrackUrl {
@@ -113,7 +116,8 @@ export function extractFirstUrlFromText(rawText: string): string | null {
 function validateSpotifyUrl(
   normalized: URL,
   originalUrl: string,
-  host: string
+  host: string,
+  allowPlaylists: boolean
 ): TrackUrlValidationResult {
   const pathSegments = normalized.pathname
     .split('/')
@@ -145,10 +149,29 @@ function validateSpotifyUrl(
   const resourceId = segments[1];
 
   if (resourceType === 'playlist' || resourceType === 'album') {
+    if (!allowPlaylists) {
+      return {
+        valid: false,
+        error:
+          'Les playlists et albums Spotify ne sont pas pris en charge sur cette route. Envoyez le lien d’un morceau individuel (/track/...).',
+      };
+    }
+    if (!resourceId || !/^[A-Za-z0-9]{15,30}$/.test(resourceId)) {
+      return {
+        valid: false,
+        error: `Lien ${resourceType} Spotify invalide.`,
+      };
+    }
     return {
-      valid: false,
-      error:
-        'Les playlists et albums Spotify ne sont pas pris en charge. Envoyez le lien d’un morceau individuel (/track/...).',
+      valid: true,
+      platform: 'spotify',
+      url: `https://open.spotify.com/${resourceType}/${resourceId}`,
+      originalUrl,
+      isShortLink: false,
+      isPlaylist: true,
+      host: 'open.spotify.com',
+      spotifyResourceType: resourceType,
+      spotifyId: resourceId,
     };
   }
 
@@ -156,7 +179,7 @@ function validateSpotifyUrl(
     return {
       valid: false,
       error:
-        'Lien Spotify non reconnu. Veuillez envoyer le lien d’un morceau Spotify (open.spotify.com/track/...).',
+        'Lien Spotify non reconnu. Veuillez envoyer le lien d’un morceau, d’une playlist ou d’un album Spotify.',
     };
   }
 
@@ -169,11 +192,14 @@ function validateSpotifyUrl(
     isPlaylist: false,
     host: 'open.spotify.com',
     spotifyTrackId: resourceId,
+    spotifyResourceType: 'track',
+    spotifyId: resourceId,
   };
 }
 
-export function parseAndValidateTrackUrl(
-  rawInput: string
+function parseAndValidateInternal(
+  rawInput: string,
+  allowPlaylists: boolean
 ): TrackUrlValidationResult {
   const extracted = extractFirstUrlFromText(rawInput);
   if (!extracted) {
@@ -228,7 +254,7 @@ export function parseAndValidateTrackUrl(
   }
 
   if (isSpotify) {
-    return validateSpotifyUrl(normalized, extracted, host);
+    return validateSpotifyUrl(normalized, extracted, host, allowPlaylists);
   }
 
   const pathSegments = normalized.pathname
@@ -260,7 +286,7 @@ export function parseAndValidateTrackUrl(
     return {
       valid: false,
       error:
-        'Lien SoundCloud incomplet. Veuillez envoyer le lien direct vers un morceau (artiste/titre).',
+        'Lien SoundCloud incomplet. Veuillez envoyer le lien direct vers un morceau ou une playlist.',
     };
   }
 
@@ -269,17 +295,17 @@ export function parseAndValidateTrackUrl(
     return {
       valid: false,
       error:
-        'Ce lien correspond à une page de navigation SoundCloud et non à un morceau individuel.',
+        'Ce lien correspond à une page de navigation SoundCloud et non à un morceau ou une playlist.',
     };
   }
 
   const isPlaylist =
     pathSegments.length >= 3 && pathSegments[1].toLowerCase() === 'sets';
-  if (isPlaylist) {
+  if (isPlaylist && !allowPlaylists) {
     return {
       valid: false,
       error:
-        'Les playlists (/sets/) ne sont pas prises en charge. Envoyez le lien d’un morceau individuel.',
+        'Les playlists (/sets/) ne sont pas prises en charge sur cette route. Envoyez le lien d’un morceau individuel.',
     };
   }
 
@@ -293,8 +319,72 @@ export function parseAndValidateTrackUrl(
     url: normalized.toString(),
     originalUrl: extracted,
     isShortLink: false,
-    isPlaylist: false,
+    isPlaylist,
     host: normalized.hostname,
+  };
+}
+
+export function parseAndValidateTrackUrl(
+  rawInput: string
+): TrackUrlValidationResult {
+  return parseAndValidateInternal(rawInput, false);
+}
+
+export function parseAndValidateMediaUrl(
+  rawInput: string
+): TrackUrlValidationResult {
+  return parseAndValidateInternal(rawInput, true);
+}
+
+export interface DetectedMediaHint {
+  platform: SupportedPlatform;
+  kind: 'track' | 'playlist' | 'shortlink';
+  label: string;
+}
+
+export function describeDetectedMediaUrl(
+  rawInput: string
+): DetectedMediaHint | null {
+  if (!rawInput.trim()) return null;
+  const parsed = parseAndValidateMediaUrl(rawInput);
+  if (!parsed.valid) return null;
+
+  if (parsed.isShortLink) {
+    return {
+      platform: parsed.platform,
+      kind: 'shortlink',
+      label:
+        parsed.platform === 'spotify'
+          ? 'Lien court Spotify (morceau ou playlist vérifié à l’analyse)'
+          : 'Lien court SoundCloud (morceau ou playlist vérifié à l’analyse)',
+    };
+  }
+
+  if (parsed.isPlaylist) {
+    if (parsed.platform === 'spotify') {
+      return {
+        platform: 'spotify',
+        kind: 'playlist',
+        label:
+          parsed.spotifyResourceType === 'album'
+            ? 'Album Spotify détecté'
+            : 'Playlist Spotify détectée',
+      };
+    }
+    return {
+      platform: 'soundcloud',
+      kind: 'playlist',
+      label: 'Playlist SoundCloud détectée',
+    };
+  }
+
+  return {
+    platform: parsed.platform,
+    kind: 'track',
+    label:
+      parsed.platform === 'spotify'
+        ? 'Morceau Spotify détecté'
+        : 'Morceau SoundCloud détecté',
   };
 }
 
@@ -339,4 +429,40 @@ export function sanitizeDownloadFilename(artist: string, title: string): string 
   const base = safeArtist ? `${safeArtist} - ${safeTitle}` : safeTitle;
   const truncated = base.slice(0, 120).trim();
   return `${truncated}.mp3`;
+}
+
+export function sanitizeZipEntryFilename(
+  artist: string,
+  title: string,
+  usedNames: Set<string>,
+  indexPrefix?: number
+): string {
+  const rawName = sanitizeDownloadFilename(artist, title)
+    .replace(/\.mp3$/i, '')
+    .replace(/\.\.+/g, '.')
+    .trim();
+  const prefix =
+    typeof indexPrefix === 'number' && indexPrefix > 0
+      ? `${String(indexPrefix).padStart(2, '0')} - `
+      : '';
+  const base = `${prefix}${rawName || 'morceau'}`.slice(0, 120).trim();
+
+  let candidate = `${base}.mp3`;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${base.slice(0, 112)} (${counter}).mp3`;
+    counter += 1;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export function sanitizeArchiveName(playlistTitle: string): string {
+  const cleaned = playlistTitle
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '')
+    .replace(/\.\.+/g, '.')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  return `${cleaned || 'SoundDrop_Playlist'}.zip`;
 }

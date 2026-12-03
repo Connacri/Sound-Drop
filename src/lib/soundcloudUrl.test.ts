@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  describeDetectedMediaUrl,
   extractFirstUrlFromText,
   formatBytes,
   formatDurationMs,
+  parseAndValidateMediaUrl,
   parseAndValidateSoundCloudUrl,
+  sanitizeArchiveName,
   sanitizeDownloadFilename,
+  sanitizeZipEntryFilename,
 } from './soundcloudUrl.ts';
 
 test('parseAndValidateSoundCloudUrl accepts standard SoundCloud track URLs and strips tracking params', () => {
@@ -124,4 +128,77 @@ test('parseAndValidateSoundCloudUrl accepts Spotify track links and rejects Spot
     'https://open.spotify.com/album/1234567890abcdef123456'
   );
   assert.equal(album.valid, false);
+});
+
+test('parseAndValidateMediaUrl accepts SoundCloud sets and Spotify playlists/albums', () => {
+  const scSet = parseAndValidateMediaUrl(
+    'https://soundcloud.com/forss/sets/soulhack?si=xyz'
+  );
+  assert.equal(scSet.valid, true);
+  if (scSet.valid) {
+    assert.equal(scSet.platform, 'soundcloud');
+    assert.equal(scSet.isPlaylist, true);
+    assert.equal(scSet.url, 'https://soundcloud.com/forss/sets/soulhack');
+  }
+
+  const spPlaylist = parseAndValidateMediaUrl(
+    'https://open.spotify.com/intl-fr/playlist/37i9dQZF1DXcBWIGoYBM5M?si=123'
+  );
+  assert.equal(spPlaylist.valid, true);
+  if (spPlaylist.valid) {
+    assert.equal(spPlaylist.platform, 'spotify');
+    assert.equal(spPlaylist.isPlaylist, true);
+    assert.equal(spPlaylist.spotifyResourceType, 'playlist');
+    assert.equal(spPlaylist.spotifyId, '37i9dQZF1DXcBWIGoYBM5M');
+  }
+
+  const spAlbum = parseAndValidateMediaUrl(
+    'https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy'
+  );
+  assert.equal(spAlbum.valid, true);
+  if (spAlbum.valid) {
+    assert.equal(spAlbum.platform, 'spotify');
+    assert.equal(spAlbum.isPlaylist, true);
+    assert.equal(spAlbum.spotifyResourceType, 'album');
+    assert.equal(spAlbum.spotifyId, '4aawyAB9vmqN3uQ7FjRGTy');
+  }
+});
+
+test('sanitizeZipEntryFilename deduplicates names and blocks path traversal', () => {
+  const used = new Set<string>();
+  const first = sanitizeZipEntryFilename('../Evil', 'Track/Name', used, 1);
+  const second = sanitizeZipEntryFilename('../Evil', 'Track/Name', used, 1);
+  assert.equal(first.includes('/'), false);
+  assert.equal(first.includes('..'), false);
+  assert.equal(first, '01 - .Evil - TrackName.mp3');
+  assert.equal(second, '01 - .Evil - TrackName (2).mp3');
+  assert.equal(sanitizeArchiveName('../../My:Playlist*'), '.MyPlaylist.zip');
+});
+
+test('describeDetectedMediaUrl detects SoundCloud and Spotify tracks, playlists, albums, and shortlinks', () => {
+  assert.equal(describeDetectedMediaUrl(''), null);
+  assert.equal(
+    describeDetectedMediaUrl('https://soundcloud.com/forss/flickermood')?.label,
+    'Morceau SoundCloud détecté'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://soundcloud.com/forss/sets/soulhack')?.label,
+    'Playlist SoundCloud détectée'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://open.spotify.com/track/2aJDlirz6v2a4HREki98cP')?.label,
+    'Morceau Spotify détecté'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M')?.label,
+    'Playlist Spotify détectée'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy')?.label,
+    'Album Spotify détecté'
+  );
+  assert.equal(
+    describeDetectedMediaUrl('https://spotify.link/abc123')?.kind,
+    'shortlink'
+  );
 });

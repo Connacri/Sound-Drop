@@ -27,6 +27,21 @@ export interface HydratedSoundCloudTrack {
   playbackCount: number;
 }
 
+export interface HydratedSoundCloudPlaylistEntry {
+  id: number;
+  hydrated?: HydratedSoundCloudTrack;
+}
+
+export interface HydratedSoundCloudPlaylist {
+  id: number;
+  title: string;
+  artist: string;
+  permalinkUrl: string;
+  artworkUrl: string | null;
+  trackCount: number;
+  entries: HydratedSoundCloudPlaylistEntry[];
+}
+
 const ALLOWED_CDN_SUFFIXES = [
   '.sndcdn.com',
   '.soundcloud.com',
@@ -65,31 +80,9 @@ export function upgradeArtworkUrl(rawUrl: string | null | undefined): string | n
   }
 }
 
-export function extractHydrationFromHtml(html: string): HydratedSoundCloudTrack | null {
-  const marker = 'window.__sc_hydration = ';
-  const startIdx = html.indexOf(marker);
-  if (startIdx === -1) return null;
-
-  const jsonStart = startIdx + marker.length;
-  const scriptEndIdx = html.indexOf(';</script>', jsonStart);
-  if (scriptEndIdx === -1) return null;
-
-  const jsonRaw = html.slice(jsonStart, scriptEndIdx).trim();
-  let entries: Array<{ hydratable?: string; data?: Record<string, unknown> }>;
-  try {
-    entries = JSON.parse(jsonRaw);
-  } catch {
-    return null;
-  }
-
-  if (!Array.isArray(entries)) return null;
-
-  const soundEntry = entries.find(
-    (entry) => entry && entry.hydratable === 'sound' && entry.data
-  );
-  if (!soundEntry?.data) return null;
-
-  const d = soundEntry.data;
+export function parseHydratedSoundObject(
+  d: Record<string, unknown>
+): HydratedSoundCloudTrack {
   const userObj = (d.user && typeof d.user === 'object' ? d.user : {}) as Record<
     string,
     unknown
@@ -140,6 +133,103 @@ export function extractHydrationFromHtml(html: string): HydratedSoundCloudTrack 
     policy,
     genre: typeof d.genre === 'string' && d.genre.trim() ? d.genre.trim() : null,
     playbackCount: Number(d.playback_count) || 0,
+  };
+}
+
+function parseHydrationEntries(
+  html: string
+): Array<{ hydratable?: string; data?: Record<string, unknown> }> | null {
+  const marker = 'window.__sc_hydration = ';
+  const startIdx = html.indexOf(marker);
+  if (startIdx === -1) return null;
+
+  const jsonStart = startIdx + marker.length;
+  const scriptEndIdx = html.indexOf(';</script>', jsonStart);
+  if (scriptEndIdx === -1) return null;
+
+  const jsonRaw = html.slice(jsonStart, scriptEndIdx).trim();
+  try {
+    const entries = JSON.parse(jsonRaw);
+    return Array.isArray(entries) ? entries : null;
+  } catch {
+    return null;
+  }
+}
+
+export function extractHydrationFromHtml(html: string): HydratedSoundCloudTrack | null {
+  const entries = parseHydrationEntries(html);
+  if (!entries) return null;
+
+  const soundEntry = entries.find(
+    (entry) => entry && entry.hydratable === 'sound' && entry.data
+  );
+  if (!soundEntry?.data) return null;
+
+  return parseHydratedSoundObject(soundEntry.data);
+}
+
+export function extractPlaylistHydrationFromHtml(
+  html: string
+): HydratedSoundCloudPlaylist | null {
+  const entries = parseHydrationEntries(html);
+  if (!entries) return null;
+
+  const playlistEntry = entries.find(
+    (entry) => entry && entry.hydratable === 'playlist' && entry.data
+  );
+  if (!playlistEntry?.data) return null;
+
+  const d = playlistEntry.data;
+  const userObj = (d.user && typeof d.user === 'object' ? d.user : {}) as Record<
+    string,
+    unknown
+  >;
+  const rawTracks = Array.isArray(d.tracks)
+    ? (d.tracks as Array<Record<string, unknown>>)
+    : [];
+
+  const parsedEntries: HydratedSoundCloudPlaylistEntry[] = [];
+  let fallbackArtwork: string | null = null;
+
+  for (const item of rawTracks) {
+    if (!item || typeof item !== 'object') continue;
+    const id = Number(item.id);
+    if (!Number.isInteger(id) || id <= 0) continue;
+
+    if (typeof item.permalink_url === 'string' && item.permalink_url) {
+      const hydrated = parseHydratedSoundObject(item);
+      if (!fallbackArtwork && hydrated.artworkUrl) {
+        fallbackArtwork = hydrated.artworkUrl;
+      }
+      parsedEntries.push({ id, hydrated });
+    } else {
+      parsedEntries.push({ id });
+    }
+  }
+
+  const playlistArtwork =
+    upgradeArtworkUrl(
+      typeof d.artwork_url === 'string'
+        ? d.artwork_url
+        : typeof userObj.avatar_url === 'string'
+          ? userObj.avatar_url
+          : null
+    ) ?? fallbackArtwork;
+
+  return {
+    id: Number(d.id) || 0,
+    title:
+      typeof d.title === 'string' && d.title.trim()
+        ? d.title.trim()
+        : 'Playlist SoundCloud',
+    artist:
+      typeof userObj.username === 'string' && userObj.username.trim()
+        ? userObj.username.trim()
+        : 'Créateur SoundCloud',
+    permalinkUrl: typeof d.permalink_url === 'string' ? d.permalink_url : '',
+    artworkUrl: playlistArtwork,
+    trackCount: Number(d.track_count) || parsedEntries.length,
+    entries: parsedEntries,
   };
 }
 

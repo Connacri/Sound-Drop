@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractSpotifyEmbedMetadata,
+  extractSpotifyPlaylistEmbedMetadata,
   isAllowedSpotifyArtworkUrl,
   selectBestSoundCloudMatch,
   type SoundCloudSearchCandidate,
@@ -175,4 +176,58 @@ test('selectBestSoundCloudMatch returns null when only DRM-encrypted or cover tr
   ];
 
   assert.equal(selectBestSoundCloudMatch(spotify, candidates), null);
+});
+
+test('extractSpotifyPlaylistEmbedMetadata parses playlist tracks and picks largest allowed artwork', () => {
+  const payload = {
+    props: {
+      pageProps: {
+        state: {
+          data: {
+            entity: {
+              title: 'Electro Essentials',
+              subtitle: 'Curator',
+              visualIdentity: {
+                image: [
+                  { url: 'https://image-cdn-fa.spotifycdn.com/image/small', maxWidth: 64 },
+                  { url: 'https://image-cdn-fa.spotifycdn.com/image/large', maxWidth: 300 },
+                ],
+              },
+              trackList: [
+                {
+                  uri: 'spotify:track:2aJDlirz6v2a4HREki98cP',
+                  title: 'Glue',
+                  subtitle: 'Bicep',
+                  duration: 269149,
+                },
+                {
+                  uri: 'spotify:episode:1234567890abcdef123456',
+                  title: 'Podcast Skip',
+                  subtitle: 'Host',
+                  duration: 60000,
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+  };
+  const html = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify(payload)}</script>`;
+  const parsed = extractSpotifyPlaylistEmbedMetadata(
+    html,
+    'playlist',
+    '37i9dQZF1DXcBWIGoYBM5M'
+  );
+  assert.ok(parsed);
+  assert.equal(parsed.title, 'Electro Essentials');
+  assert.equal(parsed.artist, 'Curator');
+  assert.equal(parsed.artworkUrl, 'https://image-cdn-fa.spotifycdn.com/image/large');
+  assert.equal(parsed.tracks.length, 1);
+  assert.equal(parsed.tracks[0]?.title, 'Glue');
+  assert.equal(parsed.tracks[0]?.artist, 'Bicep');
+  assert.equal(
+    parsed.tracks[0]?.permalinkUrl,
+    'https://open.spotify.com/track/2aJDlirz6v2a4HREki98cP'
+  );
 });

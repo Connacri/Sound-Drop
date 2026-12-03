@@ -1,12 +1,16 @@
 import {
   AlertCircle,
   Download,
+  FolderArchive,
   Loader2,
   RotateCcw,
   Send,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { formatDurationMs } from '../lib/soundcloudUrl.ts';
+import {
+  describeDetectedMediaUrl,
+  formatDurationMs,
+} from '../lib/soundcloudUrl.ts';
 import type { BotStatus, SimulatorChatItem } from '../types/bot.ts';
 import { ArtworkThumb } from './ArtworkThumb.tsx';
 
@@ -37,6 +41,7 @@ export function TelegramSimulator({
   const botHandle = botStatus.username
     ? `@${botStatus.username}`
     : '@SoundDropBot';
+  const detectedHint = describeDetectedMediaUrl(draft);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -60,10 +65,9 @@ export function TelegramSimulator({
             Simulateur de conversation Telegram
           </h1>
           <p className="mt-0.5 text-xs text-[#63605A]">
-            Testez les commandes <span className="font-mono">/start</span>,{' '}
-            <span className="font-mono">/help</span> ou envoyez un lien
-            SoundCloud ou Spotify comme dans l’application Telegram ({botHandle}
-            ).
+            Testez <span className="font-mono">/start</span>,{' '}
+            <span className="font-mono">/help</span> ou envoyez un lien de
+            morceau ou playlist SoundCloud / Spotify ({botHandle}).
           </p>
         </div>
 
@@ -108,7 +112,80 @@ export function TelegramSimulator({
                   </div>
                 )}
 
-                {msg.track ? (
+                {msg.playlist ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-3">
+                      <ArtworkThumb
+                        src={msg.playlist.artworkUrl}
+                        alt={`Pochette de ${msg.playlist.title}`}
+                        sizeClass="h-14 w-14"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold text-[#161615]">
+                          {msg.playlist.title}
+                        </p>
+                        <p className="truncate text-xs text-[#63605A]">
+                          {msg.playlist.artist} ·{' '}
+                          <span className="font-mono tabular-nums">
+                            {msg.playlist.tracks.filter((t) => t.downloadable).length}{' '}
+                            morceaux
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="max-h-56 space-y-1.5 overflow-y-auto border-t border-[#F0EEE9] pt-2">
+                      {msg.playlist.tracks.slice(0, 12).map((item) => (
+                        <div
+                          key={`${item.index}-${item.id}`}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <span className="min-w-0 truncate text-[#161615]">
+                            <span className="font-mono text-[#8A867E]">
+                              {String(item.index).padStart(2, '0')}.
+                            </span>{' '}
+                            {item.artist} — {item.title}
+                          </span>
+                          {item.downloadable ? (
+                            <a
+                              href={`/api/soundcloud/download?url=${encodeURIComponent(
+                                item.permalinkUrl
+                              )}`}
+                              download
+                              className="shrink-0 font-semibold text-[#D43E00] hover:underline"
+                            >
+                              MP3
+                            </a>
+                          ) : (
+                            <span className="shrink-0 text-[#8A867E]">—</span>
+                          )}
+                        </div>
+                      ))}
+                      {msg.playlist.tracks.length > 12 && (
+                        <p className="text-[11px] text-[#63605A]">
+                          +{msg.playlist.tracks.length - 12} autres morceaux dans
+                          la playlist
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#F0EEE9] pt-2">
+                      <span className="text-xs text-[#63605A]">
+                        Archive groupée (25 titres max)
+                      </span>
+                      <a
+                        href={`/api/playlist/download?url=${encodeURIComponent(
+                          msg.playlist.permalinkUrl
+                        )}`}
+                        download
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D43E00] hover:underline"
+                      >
+                        <FolderArchive className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Télécharger ZIP</span>
+                      </a>
+                    </div>
+                  </div>
+                ) : msg.track ? (
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
                       <ArtworkThumb
@@ -220,28 +297,63 @@ export function TelegramSimulator({
           >
             Exemple Spotify
           </button>
+          <button
+            type="button"
+            disabled={isSending}
+            onClick={() =>
+              void onSendMessage('https://soundcloud.com/forss/sets/soulhack')
+            }
+            className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#D43E00] hover:bg-[#F2F0EC] disabled:opacity-50"
+          >
+            Playlist SoundCloud
+          </button>
+          <button
+            type="button"
+            disabled={isSending}
+            onClick={() =>
+              void onSendMessage(
+                'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M'
+              )
+            }
+            className="rounded-md border border-[#D8D5CE] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#15803D] hover:bg-[#F2F0EC] disabled:opacity-50"
+          >
+            Playlist Spotify
+          </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="flex gap-3">
-          <label htmlFor="simulator-message-input" className="sr-only">
-            Message ou lien SoundCloud / Spotify à envoyer au bot
-          </label>
-          <input
-            id="simulator-message-input"
-            type="text"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Collez un lien SoundCloud ou Spotify, ou tapez /help"
-            className="min-h-[44px] flex-1 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3.5 py-2 text-sm text-[#161615] placeholder:text-[#8A867E] focus:border-[#D43E00] focus:bg-white focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={isSending || !draft.trim()}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#D43E00] px-5 py-2 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#B83600] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
-          >
-            <Send className="h-4 w-4" aria-hidden="true" />
-            <span>Envoyer</span>
-          </button>
+        <form onSubmit={handleSubmit} className="space-y-1.5">
+          <div className="flex gap-3">
+            <label htmlFor="simulator-message-input" className="sr-only">
+              Message ou lien SoundCloud / Spotify à envoyer au bot
+            </label>
+            <input
+              id="simulator-message-input"
+              type="text"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="Collez un lien (morceau ou playlist SoundCloud/Spotify), ou tapez /help"
+              className="min-h-[44px] flex-1 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-3.5 py-2 text-sm text-[#161615] placeholder:text-[#8A867E] focus:border-[#D43E00] focus:bg-white focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={isSending || !draft.trim()}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#D43E00] px-5 py-2 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#B83600] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+            >
+              <Send className="h-4 w-4" aria-hidden="true" />
+              <span>Envoyer</span>
+            </button>
+          </div>
+          {detectedHint && (
+            <p
+              className={`text-xs font-medium ${
+                detectedHint.platform === 'spotify'
+                  ? 'text-[#15803D]'
+                  : 'text-[#D43E00]'
+              }`}
+            >
+              Détection auto : {detectedHint.label}
+            </p>
+          )}
         </form>
       </div>
     </section>

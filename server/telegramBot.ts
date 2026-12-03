@@ -3,9 +3,14 @@ import { Bot, InputFile } from 'grammy';
 import {
   formatBytes,
   formatDurationMs,
-  parseAndValidateTrackUrl,
+  parseAndValidateMediaUrl,
 } from '../src/lib/soundcloudUrl.ts';
 import { addExtractionRecord } from './historyStore.ts';
+import {
+  MAX_TELEGRAM_PLAYLIST_TRACKS,
+  resolveCanonicalMediaUrl,
+  resolvePlaylistAnyPlatform,
+} from './playlistService.ts';
 import { formatTelegramCaption } from './soundcloudHydration.ts';
 import { downloadTrackMp3AnyPlatform } from './trackService.ts';
 import {
@@ -55,7 +60,7 @@ export function getWelcomeMessage(): string {
   return [
     'Bienvenue sur SoundDrop Bot.',
     '',
-    'Envoyez simplement un lien SoundCloud ou Spotify (soundcloud.com/..., on.soundcloud.com/... ou open.spotify.com/track/...) et je vous renverrai le morceau en fichier MP3 avec sa pochette et ses métadonnées.',
+    'Envoyez simplement un lien SoundCloud ou Spotify (morceau, playlist /sets/, playlist ou album Spotify) et je vous renverrai les fichiers MP3 avec leurs pochettes et métadonnées.',
     '',
     'Commandes disponibles :',
     '/start — Afficher le message de bienvenue',
@@ -67,10 +72,10 @@ export function getHelpMessage(): string {
   return [
     'Aide SoundDrop Bot :',
     '',
-    '• Liens SoundCloud acceptés : soundcloud.com/artiste/titre, m.soundcloud.com/..., on.soundcloud.com/...',
-    '• Liens Spotify acceptés : open.spotify.com/track/... et spotify.link/... (résolution audio via SoundCloud).',
-    '• Limite Telegram : les fichiers audio envoyés dans le chat ne peuvent pas dépasser 50 Mo.',
-    '• Playlists et albums : envoyez le lien d’un morceau individuel.',
+    '• Morceaux SoundCloud : soundcloud.com/artiste/titre, m.soundcloud.com/..., on.soundcloud.com/...',
+    '• Morceaux Spotify : open.spotify.com/track/... et spotify.link/... (résolution audio via SoundCloud).',
+    '• Playlists & albums : soundcloud.com/.../sets/..., open.spotify.com/playlist/... et open.spotify.com/album/... (envoi séquentiel jusqu’à 20 titres par message).',
+    '• Limite Telegram : chaque fichier audio envoyé dans le chat ne peut pas dépasser 50 Mo.',
   ].join('\n');
 }
 
@@ -108,27 +113,135 @@ function registerHandlers(bot: Bot, token: string): void {
       return;
     }
 
-    const validation = parseAndValidateTrackUrl(text);
+    const validation = parseAndValidateMediaUrl(text);
     if (!validation.valid) {
       await ctx.reply(validation.error);
       return;
     }
 
     const statusMsg = await ctx.reply(
-      validation.platform === 'spotify'
-        ? 'Recherche et extraction du morceau Spotify en cours...'
-        : 'Extraction du morceau SoundCloud en cours...'
+      validation.isPlaylist
+        ? 'Analyse de la playlist en cours...'
+        : validation.platform === 'spotify'
+          ? 'Recherche et extraction du morceau Spotify en cours...'
+          : 'Extraction du morceau en cours...'
     );
 
     try {
+      const canonical = await resolveCanonicalMediaUrl(validation.url);
+
+      if (canonical.isPlaylist) {
+        const playlist = await resolvePlaylistAnyPlatform(canonical.url);
+        const downloadableTracks = playlist.tracks.filter((t) => t.downloadable);
+        const skippedPre = playlist.tracks.filter((t) => !t.downloadable);
+
+        if (downloadableTracks.length === 0) {
+          await ctx.api.editMessageText(
+            ctx.chat.id,
+            statusMsg.message_id,
+            `Aucun morceau téléchargeable trouvé dans « ${playlist.title} ».`
+          );
+          return;
+        }
+
+        const batch = downloadableTracks.slice(0, MAX_TELEGRAM_PLAYLIST_TRACKS);
+        const truncatedCount = downloadableTracks.length - batch.length;
+
+        const introParts = [
+          `Playlist « ${playlist.title} » (${batch.length} morceau${batch.length > 1 ? 'x' : ''} à envoyer)`,
+          'Téléchargement et envoi des MP3 en cours...',
+        ];
+        if (truncatedCount > 0) {
+          introParts.push(
+            `Note : limité aux ${MAX_TELEGRAM_PLAYLIST_TRACKS} premiers morceaux sur Telegram (${truncatedCount} restants téléchargeables en ZIP depuis l’interface web).`
+          );
+        }
+        await ctx.api
+          .editMessageText(ctx.chat.id, statusMsg.message_id, introParts.join('\n'))
+          .catch(() => {});
+
+        let sentCount = 0;
+        const failedNotes: string[] = skippedPre.map(
+          (t) => `${t.title} (${t.statusNote || 'indisponible'})`
+        );
+
+        for (const item of batch) {
+          try {
+            await ctx.replyWithChatAction('upload_document');
+            const result = await downloadTrackMp3AnyPlatform(item.permalinkUrl);
+            if (!result.telegramSizeOk) {
+              failedNotes.push(
+                `${item.title} (${formatBytes(result.sizeBytes)} > 50 Mo)`
+              );
+              continue;
+            }
+
+            const caption = formatTelegramCaption(result.track);
+            await ctx.replyWithAudio(new InputFile(result.buffer, result.filename), {
+              title: result.track.title,
+              performer: result.track.artist,
+              duration: Math.max(1, Math.round(result.track.durationMs / 1000)),
+              caption,
+            });
+
+            sentCount += 1;
+            botProcessedCount += 1;
+            addExtractionRecord({
+              source: 'telegram',
+              status: 'success',
+              url: result.track.permalinkUrl || item.permalinkUrl,
+              title: result.track.title,
+              artist: result.track.artist,
+              durationMs: result.track.durationMs,
+              sizeBytes: result.sizeBytes,
+              artworkUrl: result.track.artworkUrl,
+              errorMessage: null,
+            });
+
+            await new Promise((resolve) => setTimeout(resolve, 350));
+          } catch (trackErr) {
+            const reason = sanitizeErrorForLogs(trackErr, token);
+            failedNotes.push(`${item.title} (${reason})`);
+          }
+        }
+
+        const summaryLines = [
+          `Playlist « ${playlist.title} » terminée : ${sentCount}/${batch.length} MP3 envoyés.`,
+        ];
+        if (truncatedCount > 0) {
+          summaryLines.push(
+            `${truncatedCount} morceau(x) supplémentaire(s) disponibles via le téléchargement ZIP sur le site.`
+          );
+        }
+        if (failedNotes.length > 0) {
+          const preview = failedNotes.slice(0, 5).join(' ; ');
+          const extra =
+            failedNotes.length > 5
+              ? ` (+${failedNotes.length - 5} autre(s))`
+              : '';
+          summaryLines.push(`Ignorés : ${preview}${extra}`);
+        }
+
+        await ctx.api
+          .editMessageText(
+            ctx.chat.id,
+            statusMsg.message_id,
+            summaryLines.join('\n')
+          )
+          .catch(async () => {
+            await ctx.reply(summaryLines.join('\n'));
+          });
+        return;
+      }
+
       await ctx.replyWithChatAction('upload_document');
-      const result = await downloadTrackMp3AnyPlatform(validation.url);
+      const result = await downloadTrackMp3AnyPlatform(canonical.url);
 
       if (!result.telegramSizeOk) {
         addExtractionRecord({
           source: 'telegram',
           status: 'error',
-          url: validation.url,
+          url: canonical.url,
           title: result.track.title,
           artist: result.track.artist,
           durationMs: result.track.durationMs,
@@ -156,7 +269,7 @@ function registerHandlers(bot: Bot, token: string): void {
       addExtractionRecord({
         source: 'telegram',
         status: 'success',
-        url: result.track.permalinkUrl || validation.url,
+        url: result.track.permalinkUrl || canonical.url,
         title: result.track.title,
         artist: result.track.artist,
         durationMs: result.track.durationMs,
@@ -173,7 +286,7 @@ function registerHandlers(bot: Bot, token: string): void {
         status: 'error',
         url: validation.url,
         title: 'Échec de téléchargement',
-        artist: 'SoundCloud',
+        artist: validation.platform === 'spotify' ? 'Spotify' : 'SoundCloud',
         durationMs: 0,
         sizeBytes: null,
         artworkUrl: null,
@@ -183,10 +296,10 @@ function registerHandlers(bot: Bot, token: string): void {
         .editMessageText(
           ctx.chat.id,
           statusMsg.message_id,
-          `Impossible de télécharger ce morceau : ${message}`
+          `Impossible de traiter ce lien : ${message}`
         )
         .catch(async () => {
-          await ctx.reply(`Impossible de télécharger ce morceau : ${message}`);
+          await ctx.reply(`Impossible de traiter ce lien : ${message}`);
         });
     }
   });

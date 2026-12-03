@@ -69,7 +69,7 @@ export interface DownloadedTrackResult {
   telegramSizeOk: boolean;
 }
 
-async function resolveSafeSoundCloudRedirects(initialUrl: string): Promise<string> {
+export async function resolveSafeSoundCloudRedirects(initialUrl: string): Promise<string> {
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop < 4; hop += 1) {

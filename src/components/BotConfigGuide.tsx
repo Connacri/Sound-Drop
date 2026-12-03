@@ -36,9 +36,9 @@ const SETUP_STEPS = [
   },
   {
     number: '04.',
-    title: 'Envoyer un lien SoundCloud ou Spotify au bot',
+    title: 'Envoyer un lien ou une playlist au bot',
     description:
-      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez un lien soundcloud.com, on.soundcloud.com, open.spotify.com/track ou spotify.link. Même si l’instance Render gratuite est en veille, le webhook la réveille automatiquement et vous recevez le MP3.',
+      'Ouvrez votre bot sur Telegram, tapez /start puis envoyez n’importe quel lien soundcloud.com (titre ou /sets/), open.spotify.com (track, playlist ou album) ou spotify.link. Le webhook réveille Render automatiquement et vous recevez les MP3.',
   },
 ];
 
@@ -284,13 +284,15 @@ export function BotConfigGuide({
               </tr>
               <tr>
                 <td className="py-3 pr-4 font-medium">
-                  Playlist ou album (/sets/, /playlist/, /album/)
+                  Playlist ou album (SoundCloud &amp; Spotify)
                 </td>
                 <td className="py-3 pr-4 font-mono text-xs text-[#63605A]">
                   soundcloud.com/…/sets/… · open.spotify.com/playlist/…
                 </td>
                 <td className="py-3 text-[#63605A]">
-                  Refus explicite demandant le lien d’un morceau individuel.
+                  Sur Telegram : envoie les MP3 un par un (jusqu’à 20 titres). Sur
+                  le web : liste complète + archive ZIP groupée (25 titres par
+                  archive).
                 </td>
               </tr>
               <tr>

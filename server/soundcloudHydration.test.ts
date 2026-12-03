@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   extractHydrationFromHtml,
+  extractPlaylistHydrationFromHtml,
   extractScriptAssetUrls,
   formatTelegramCaption,
   isAllowedSoundCloudEndpoint,
@@ -120,4 +121,53 @@ test('formatTelegramCaption builds concise French caption', () => {
   });
   assert.match(caption, /deadmau5 — Strobe/);
   assert.match(caption, /10:34/);
+});
+
+test('extractPlaylistHydrationFromHtml parses playlist metadata and mixed hydrated/stub tracks', () => {
+  const payload = [
+    {
+      hydratable: 'playlist',
+      data: {
+        id: 888,
+        title: 'Night Drive',
+        permalink_url: 'https://soundcloud.com/dj/sets/night-drive',
+        artwork_url: 'https://i1.sndcdn.com/artworks-pl-large.jpg',
+        track_count: 2,
+        user: { username: 'DJ Test' },
+        tracks: [
+          {
+            id: 101,
+            title: 'Track One',
+            duration: 180000,
+            permalink_url: 'https://soundcloud.com/dj/track-one',
+            policy: 'ALLOW',
+            user: { username: 'DJ Test' },
+            media: {
+              transcodings: [
+                {
+                  url: 'https://api-v2.soundcloud.com/media/101/prog',
+                  format: { protocol: 'progressive', mime_type: 'audio/mpeg' },
+                },
+              ],
+            },
+          },
+          {
+            id: 102,
+            kind: 'track',
+            policy: 'MONETIZE',
+          },
+        ],
+      },
+    },
+  ];
+  const html = `<script>window.__sc_hydration = ${JSON.stringify(payload)};</script>`;
+  const pl = extractPlaylistHydrationFromHtml(html);
+  assert.ok(pl);
+  assert.equal(pl.title, 'Night Drive');
+  assert.equal(pl.artist, 'DJ Test');
+  assert.equal(pl.artworkUrl, 'https://i1.sndcdn.com/artworks-pl-t500x500.jpg');
+  assert.equal(pl.entries.length, 2);
+  assert.equal(pl.entries[0]?.hydrated?.title, 'Track One');
+  assert.equal(pl.entries[1]?.id, 102);
+  assert.equal(pl.entries[1]?.hydrated, undefined);
 });

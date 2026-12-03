@@ -1,4 +1,9 @@
 import { parseAndValidateTrackUrl } from '../src/lib/soundcloudUrl.ts';
+import type { ResolvedPlaylist } from '../src/types/bot.ts';
+import {
+  resolveCanonicalMediaUrl,
+  resolvePlaylistAnyPlatform,
+} from './playlistService.ts';
 import {
   downloadSoundCloudMp3,
   resolveSoundCloudTrack,
@@ -6,6 +11,10 @@ import {
   type ResolvedTrackMetadata,
 } from './soundcloud.ts';
 import { resolveSpotifyToSoundCloud } from './spotify.ts';
+
+export type ResolvedMediaResult =
+  | { kind: 'track'; track: ResolvedTrackMetadata }
+  | { kind: 'playlist'; playlist: ResolvedPlaylist };
 
 export async function resolveTrackAnyPlatform(
   rawInput: string
@@ -32,6 +41,18 @@ export async function resolveTrackAnyPlatform(
   }
 
   return resolveSoundCloudTrack(validated.url);
+}
+
+export async function resolveMediaAnyPlatform(
+  rawInput: string
+): Promise<ResolvedMediaResult> {
+  const canonical = await resolveCanonicalMediaUrl(rawInput);
+  if (canonical.isPlaylist) {
+    const playlist = await resolvePlaylistAnyPlatform(canonical.url);
+    return { kind: 'playlist', playlist };
+  }
+  const track = await resolveTrackAnyPlatform(canonical.url);
+  return { kind: 'track', track };
 }
 
 export async function downloadTrackMp3AnyPlatform(
