@@ -64,18 +64,20 @@ test('parseYtDlpVideoJson extracts clean video metadata and ignores untrusted th
   );
 });
 
-test('mapYtDlpErrorToFrench translates YouTube bot-check and Instagram login errors cleanly', () => {
+test('mapYtDlpErrorToFrench translates YouTube bot-check and Instagram login errors cleanly without exposing cookies env vars', () => {
   const ytErr = mapYtDlpErrorToFrench(
     "ERROR: [youtube] jNQXAC9IVRw: Sign in to confirm you're not a bot.",
     'youtube'
   );
-  assert.match(ytErr, /YTDLP_COOKIES_B64/);
+  assert.match(ytErr, /anti-bot/);
+  assert.doesNotMatch(ytErr, /YTDLP_COOKIES_B64/);
 
   const igErr = mapYtDlpErrorToFrench(
     'ERROR: [Instagram] empty media response. Use --cookies.',
     'instagram'
   );
   assert.match(igErr, /Instagram/);
+  assert.doesNotMatch(igErr, /YTDLP_COOKIES_B64/);
 
   const sizeErr = mapYtDlpErrorToFrench(
     'File is larger than max-filesize (62914560 bytes)',

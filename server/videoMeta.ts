@@ -218,7 +218,7 @@ export function classifyYtDlpError(
   ) {
     return new DownloadFailure(
       'protected',
-      'YouTube demande une vérification anti-bot depuis ce serveur cloud. Ajoutez YTDLP_COOKIES_B64 dans les secrets du serveur pour débloquer YouTube.',
+      'YouTube demande temporairement une vérification anti-bot depuis ce serveur. Réessayez plus tard ou envoyez un autre lien vidéo public.',
       rawError
     );
   }
@@ -231,7 +231,7 @@ export function classifyYtDlpError(
   ) {
     return new DownloadFailure(
       'protected',
-      `${getVideoPlatformLabel(platform)} bloque l’accès anonyme à cette vidéo depuis le serveur. Vérifiez qu’elle est publique ou configurez YTDLP_COOKIES_B64.`,
+      `${getVideoPlatformLabel(platform)} bloque l’accès anonyme à cette vidéo depuis le serveur. Vérifiez qu’elle est publique.`,
       rawError
     );
   }
