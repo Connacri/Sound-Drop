@@ -13,6 +13,7 @@ import {
   classifyYtDlpError,
   DownloadFailure,
   isAllowedVideoThumbnailUrl,
+  MSG_SHORT_DRAMA_WEB_RESTRICTED,
 } from './videoMeta.ts';
 
 const DESKTOP_USER_AGENT =
@@ -206,6 +207,50 @@ export function extractTikTokSeriesHintsFromHtml(
   };
 }
 
+export function itemHasPlayableWebVideo(
+  item: Record<string, unknown> | null | undefined
+): boolean {
+  if (!item || typeof item !== 'object') return false;
+  const video =
+    item.video && typeof item.video === 'object'
+      ? (item.video as Record<string, unknown>)
+      : null;
+  if (!video) return false;
+
+  if (typeof video.playAddr === 'string' && video.playAddr.trim().startsWith('http')) {
+    return true;
+  }
+
+  const playAddrStruct =
+    video.PlayAddrStruct && typeof video.PlayAddrStruct === 'object'
+      ? (video.PlayAddrStruct as Record<string, unknown>)
+      : null;
+  if (
+    Array.isArray(playAddrStruct?.UrlList) &&
+    playAddrStruct.UrlList.some((u) => typeof u === 'string' && u.trim().startsWith('http'))
+  ) {
+    return true;
+  }
+
+  if (Array.isArray(video.bitrateInfo)) {
+    for (const entry of video.bitrateInfo) {
+      if (!entry || typeof entry !== 'object') continue;
+      const playAddr = (entry as Record<string, unknown>).PlayAddr;
+      if (playAddr && typeof playAddr === 'object') {
+        const urls = (playAddr as Record<string, unknown>).UrlList;
+        if (
+          Array.isArray(urls) &&
+          urls.some((u) => typeof u === 'string' && u.trim().startsWith('http'))
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
 function pickTikTokThumb(
   rawVideo: Record<string, unknown> | undefined,
   rawCoverObj?: Record<string, unknown>
@@ -313,6 +358,10 @@ export function buildTikTokSeriesFromItems(params: {
 
   const currentIdx =
     episodes.find((ep) => ep.isCurrentEpisode)?.index ?? null;
+  const webStreamRestricted =
+    params.kind === 'tiktok_drama' &&
+    params.items.length > 0 &&
+    !params.items.some((item) => itemHasPlayableWebVideo(item));
 
   return {
     id: params.id,
@@ -325,23 +374,43 @@ export function buildTikTokSeriesFromItems(params: {
     totalEpisodes: Math.max(episodes.length, params.totalEpisodesHint ?? 0),
     currentEpisodeIndex: currentIdx,
     episodes,
+    ...(webStreamRestricted ? { webStreamRestricted: true } : {}),
   };
+}
+
+async function fetchTikTokTextWithRetry(
+  url: string,
+  headers: Record<string, string>
+): Promise<string | null> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(12000),
+      });
+      if (res.ok) {
+        const text = await res.text();
+        if (text) return text;
+      }
+    } catch {
+      // Retry transient network timeout/reset once
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+  return null;
 }
 
 async function fetchTikTokJson(
   url: string,
   referer = 'https://www.tiktok.com/'
 ): Promise<Record<string, unknown> | null> {
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent': DESKTOP_USER_AGENT,
-      Referer: referer,
-      'Accept-Language': 'en-US,en;q=0.9,fr;q=0.8',
-    },
-    signal: AbortSignal.timeout(12000),
+  const text = await fetchTikTokTextWithRetry(url, {
+    'User-Agent': DESKTOP_USER_AGENT,
+    Referer: referer,
+    'Accept-Language': 'en-US,en;q=0.9,fr;q=0.8',
   });
-  if (!res.ok) return null;
-  const text = await res.text();
   if (!text) return null;
   try {
     return JSON.parse(text) as Record<string, unknown>;
@@ -573,15 +642,11 @@ async function findDramaForVideoByCreator(
   if (!cleanHandle) return null;
 
   const profileUrl = `https://www.tiktok.com/@${encodeURIComponent(cleanHandle)}`;
-  const res = await fetch(profileUrl, {
-    headers: {
-      'User-Agent': DESKTOP_USER_AGENT,
-      'Accept-Language': 'en-US,en;q=0.9,fr;q=0.8',
-    },
-    signal: AbortSignal.timeout(12000),
+  const html = await fetchTikTokTextWithRetry(profileUrl, {
+    'User-Agent': DESKTOP_USER_AGENT,
+    'Accept-Language': 'en-US,en;q=0.9,fr;q=0.8',
   });
-  if (!res.ok) return null;
-  const html = await res.text();
+  if (!html) return null;
   const scope = parseTikTokUniversalScope(html);
   const userDetail = scope?.['webapp.user-detail'] as
     | Record<string, unknown>
@@ -621,9 +686,34 @@ export interface TikTokSeriesResolution {
   restrictedDramaStatusCode?: number;
 }
 
+const SERIES_CACHE_TTL_MS = 60_000;
+const seriesResolutionCache = new Map<
+  string,
+  { expiresAt: number; result: TikTokSeriesResolution }
+>();
+
+function cacheSeriesResolution(
+  cacheKey: string,
+  result: TikTokSeriesResolution
+): TikTokSeriesResolution {
+  if (result.series || result.restrictedDramaStatusCode === 203009) {
+    seriesResolutionCache.set(cacheKey, {
+      expiresAt: Date.now() + SERIES_CACHE_TTL_MS,
+      result,
+    });
+    while (seriesResolutionCache.size > 16) {
+      const oldestKey = seriesResolutionCache.keys().next().value;
+      if (!oldestKey) break;
+      seriesResolutionCache.delete(oldestKey);
+    }
+  }
+  return result;
+}
+
 function buildFallbackVideoFromSeries(
   series: VideoSeriesInfo,
-  targetUrl: string
+  targetUrl: string,
+  currentItemPlayable = !series.webStreamRestricted
 ): ResolvedVideo {
   const activeEpisode =
     (series.currentEpisodeIndex
@@ -643,6 +733,9 @@ function buildFallbackVideoFromSeries(
     formatLabel: 'MP4 (H.264 / AAC)',
     filesizeApproxBytes: null,
     series,
+    ...(series.kind === 'tiktok_drama' && !currentItemPlayable
+      ? { streamUnavailableReason: MSG_SHORT_DRAMA_WEB_RESTRICTED }
+      : {}),
   };
 }
 
@@ -652,6 +745,11 @@ export async function resolveTikTokSeriesForUrl(
   const initialValidation = parseAndValidateMediaUrl(rawUrl);
   if (!initialValidation.valid || initialValidation.platform !== 'tiktok') {
     return { resolvedCanonicalUrl: rawUrl, series: null };
+  }
+
+  const cached = seriesResolutionCache.get(initialValidation.url);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.result;
   }
 
   const canonicalUrl = initialValidation.isShortLink
@@ -724,16 +822,12 @@ export async function resolveTikTokSeriesForUrl(
   // 2. Single TikTok episode URL -> inspect HTML for playlistId or dramaInfo
   try {
     await assertPublicTikTokHost(workingUrl);
-    const pageRes = await fetch(workingUrl, {
-      headers: {
-        'User-Agent': DESKTOP_USER_AGENT,
-        'Accept-Language': 'en-US,en;q=0.9,fr;q=0.8',
-      },
-      signal: AbortSignal.timeout(12000),
+    const html = await fetchTikTokTextWithRetry(workingUrl, {
+      'User-Agent': DESKTOP_USER_AGENT,
+      'Accept-Language': 'en-US,en;q=0.9,fr;q=0.8',
     });
 
-    if (pageRes.ok) {
-      const html = await pageRes.text();
+    if (html) {
       const hints = extractTikTokSeriesHintsFromHtml(html, workingUrl);
 
       if (hints.playlistId) {
@@ -743,11 +837,11 @@ export async function resolveTikTokSeriesForUrl(
           hints.creatorHandle
         );
         if (series) {
-          return {
+          return cacheSeriesResolution(initialValidation.url, {
             resolvedCanonicalUrl: workingUrl,
             series,
-            fallbackVideoMeta: buildFallbackVideoFromSeries(series, workingUrl),
-          };
+            fallbackVideoMeta: buildFallbackVideoFromSeries(series, workingUrl, true),
+          });
         }
       }
 
@@ -758,37 +852,53 @@ export async function resolveTikTokSeriesForUrl(
           hints.creatorHandle
         );
         if (series) {
-          return {
+          const currentPlayable = itemHasPlayableWebVideo(hints.itemStruct);
+          if (!currentPlayable && series.kind === 'tiktok_drama') {
+            series.webStreamRestricted = true;
+          }
+          return cacheSeriesResolution(initialValidation.url, {
             resolvedCanonicalUrl: workingUrl,
             series,
-            fallbackVideoMeta: buildFallbackVideoFromSeries(series, workingUrl),
-          };
+            fallbackVideoMeta: buildFallbackVideoFromSeries(
+              series,
+              workingUrl,
+              currentPlayable
+            ),
+          });
+        }
+      }
+
+      const fallbackHandle = hints.creatorHandle || handle;
+      const fallbackVideoId = hints.videoId || videoId;
+
+      if (
+        (hints.statusCode === 203009 ||
+          (hints.statusCode !== 0 && !hints.itemStruct)) &&
+        fallbackHandle &&
+        fallbackVideoId
+      ) {
+        const matchedDrama = await findDramaForVideoByCreator(
+          fallbackHandle,
+          fallbackVideoId
+        );
+        if (matchedDrama) {
+          return cacheSeriesResolution(initialValidation.url, {
+            resolvedCanonicalUrl: workingUrl,
+            series: matchedDrama,
+            fallbackVideoMeta: buildFallbackVideoFromSeries(
+              matchedDrama,
+              workingUrl
+            ),
+          });
         }
       }
 
       if (hints.statusCode === 203009) {
-        if (hints.creatorHandle && hints.videoId) {
-          const matchedDrama = await findDramaForVideoByCreator(
-            hints.creatorHandle,
-            hints.videoId
-          );
-          if (matchedDrama) {
-            return {
-              resolvedCanonicalUrl: workingUrl,
-              series: matchedDrama,
-              fallbackVideoMeta: buildFallbackVideoFromSeries(
-                matchedDrama,
-                workingUrl
-              ),
-            };
-          }
-        }
-
         const hasCookies = Boolean(
           process.env.YTDLP_COOKIES_B64?.trim() ||
             process.env.YTDLP_COOKIES_PATH?.trim()
         );
-        return {
+        return cacheSeriesResolution(initialValidation.url, {
           resolvedCanonicalUrl: workingUrl,
           series: null,
           restrictedDramaStatusCode: 203009,
@@ -799,7 +909,19 @@ export async function resolveTikTokSeriesForUrl(
             'tiktok',
             hasCookies
           ).userMessage,
-        };
+        });
+      }
+    } else if (handle && videoId) {
+      const matchedDrama = await findDramaForVideoByCreator(handle, videoId);
+      if (matchedDrama) {
+        return cacheSeriesResolution(initialValidation.url, {
+          resolvedCanonicalUrl: workingUrl,
+          series: matchedDrama,
+          fallbackVideoMeta: buildFallbackVideoFromSeries(
+            matchedDrama,
+            workingUrl
+          ),
+        });
       }
     }
   } catch {

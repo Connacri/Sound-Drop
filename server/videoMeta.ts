@@ -219,6 +219,12 @@ export const MSG_PROTECTED_COOKIES_FAILED =
   "Les cookies sont peut-être expirés, ou l'épisode n'est pas disponible pour ce compte.\n\n" +
   'Essayez avec un lien de vidéo TikTok publique.';
 
+export const MSG_SHORT_DRAMA_WEB_RESTRICTED =
+  'Cet épisode appartient à un TikTok Short Drama dont TikTok restreint le flux vidéo sur le web (lisible uniquement dans l’application TikTok ou via une session autorisée).';
+
+export const MSG_SHORT_DRAMA_WEB_RESTRICTED_COOKIES_FAILED =
+  'Cet épisode appartient à un TikTok Short Drama et aucun flux vidéo web n’est exposé même avec la session configurée (disponible uniquement dans l’application TikTok).';
+
 export const MSG_TOO_BIG =
   "Le fichier dépasse la limite d'envoi de Telegram (50 Mo).";
 
@@ -228,10 +234,15 @@ export const MSG_UNAVAILABLE =
 export const MSG_GENERIC =
   'Échec du téléchargement. Vérifiez le lien et réessayez.';
 
+export interface ClassifyYtDlpOptions {
+  isTikTokDrama?: boolean;
+}
+
 export function classifyYtDlpError(
   rawError: string,
   platform: VideoPlatform,
-  cookiesInUse = false
+  cookiesInUse = false,
+  options?: ClassifyYtDlpOptions
 ): DownloadFailure {
   const lower = rawError.toLowerCase();
 
@@ -309,6 +320,15 @@ export function classifyYtDlpError(
     lower.includes('no media') ||
     lower.includes('unable to extract')
   ) {
+    if (platform === 'tiktok' && options?.isTikTokDrama) {
+      return new DownloadFailure(
+        'protected',
+        cookiesInUse
+          ? MSG_SHORT_DRAMA_WEB_RESTRICTED_COOKIES_FAILED
+          : MSG_SHORT_DRAMA_WEB_RESTRICTED,
+        rawError
+      );
+    }
     return new DownloadFailure(
       'unsupported',
       'Aucune vidéo publique téléchargeable n’a été détectée sur cette page web.',
@@ -340,6 +360,16 @@ export function classifyYtDlpError(
     );
   }
 
+  if (platform === 'tiktok' && options?.isTikTokDrama) {
+    return new DownloadFailure(
+      'protected',
+      cookiesInUse
+        ? MSG_SHORT_DRAMA_WEB_RESTRICTED_COOKIES_FAILED
+        : MSG_SHORT_DRAMA_WEB_RESTRICTED,
+      rawError
+    );
+  }
+
   return new DownloadFailure(
     'generic',
     platform === 'generic'
@@ -352,9 +382,10 @@ export function classifyYtDlpError(
 export function mapYtDlpErrorToFrench(
   rawError: string,
   platform: VideoPlatform,
-  cookiesInUse = false
+  cookiesInUse = false,
+  options?: ClassifyYtDlpOptions
 ): string {
-  return classifyYtDlpError(rawError, platform, cookiesInUse).userMessage;
+  return classifyYtDlpError(rawError, platform, cookiesInUse, options).userMessage;
 }
 
 export function formatVideoTelegramCaption(video: ResolvedVideo): string {

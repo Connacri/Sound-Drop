@@ -54,6 +54,7 @@ export interface VideoSeriesInfo {
   totalEpisodes: number;
   currentEpisodeIndex: number | null;
   episodes: VideoSeriesEpisode[];
+  webStreamRestricted?: boolean;
 }
 
 export interface ResolvedVideo {
@@ -69,6 +70,7 @@ export interface ResolvedVideo {
   formatLabel: string;
   filesizeApproxBytes: number | null;
   series?: VideoSeriesInfo;
+  streamUnavailableReason?: string;
 }
 
 export interface PlaylistTrackItem {

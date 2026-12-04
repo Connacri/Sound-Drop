@@ -13,7 +13,10 @@ import {
 } from '../src/lib/soundcloudUrl.ts';
 import type { ResolvedVideo } from '../src/types/bot.ts';
 import { TELEGRAM_MAX_AUDIO_BYTES } from './soundcloud.ts';
-import { resolveTikTokSeriesForUrl } from './tiktokSeriesService.ts';
+import {
+  resolveTikTokSeriesForUrl,
+  type TikTokSeriesResolution,
+} from './tiktokSeriesService.ts';
 import {
   classifyYtDlpError,
   DownloadFailure,
@@ -441,17 +444,37 @@ export async function resolveVideoMetadata(
 
       if (ytDlpFailure) {
         if (seriesResult?.series && seriesResult.fallbackVideoMeta) {
+          const isTikTokDrama = seriesResult.series.kind === 'tiktok_drama';
+          const refinedFailure = isTikTokDrama
+            ? classifyYtDlpError(
+                ytDlpFailure.technical,
+                platform,
+                cookiesInUse,
+                { isTikTokDrama: true }
+              )
+            : ytDlpFailure;
+          const meta: ResolvedVideo = isTikTokDrama
+            ? {
+                ...seriesResult.fallbackVideoMeta,
+                series: {
+                  ...seriesResult.series,
+                  webStreamRestricted: true,
+                },
+                streamUnavailableReason: refinedFailure.userMessage,
+              }
+            : seriesResult.fallbackVideoMeta;
           metaCache.set(url, {
             expiresAt: Date.now() + VIDEO_CACHE_TTL_MS,
-            video: seriesResult.fallbackVideoMeta,
+            video: meta,
           });
-          return seriesResult.fallbackVideoMeta;
+          return meta;
         }
         if (seriesResult?.restrictedDramaStatusCode === 203009) {
           throw classifyYtDlpError(
             'Video not available, status code 203009',
             platform,
-            cookiesInUse
+            cookiesInUse,
+            { isTikTokDrama: true }
           );
         }
         if (seriesResult?.restrictedDramaError) {
@@ -504,21 +527,22 @@ export async function downloadVideoMedia(
   let targetUrl = validatedInput.url;
   const platform = validatedInput.platform;
 
+  let resolvedSeries: TikTokSeriesResolution | null = null;
   if (
     platform === 'tiktok' &&
     (validatedInput.isShortLink ||
       (validatedInput.tiktokResourceType &&
         validatedInput.tiktokResourceType !== 'video'))
   ) {
-    const resolved = await resolveTikTokSeriesForUrl(validatedInput.url);
+    resolvedSeries = await resolveTikTokSeriesForUrl(validatedInput.url);
     if (
       validatedInput.tiktokResourceType &&
       validatedInput.tiktokResourceType !== 'video' &&
-      resolved.series?.episodes[0]?.permalinkUrl
+      resolvedSeries.series?.episodes[0]?.permalinkUrl
     ) {
-      targetUrl = resolved.series.episodes[0].permalinkUrl;
-    } else if (resolved.resolvedCanonicalUrl) {
-      targetUrl = resolved.resolvedCanonicalUrl;
+      targetUrl = resolvedSeries.series.episodes[0].permalinkUrl;
+    } else if (resolvedSeries.resolvedCanonicalUrl) {
+      targetUrl = resolvedSeries.resolvedCanonicalUrl;
     }
     validateVideoInput(targetUrl);
   }
@@ -592,10 +616,12 @@ export async function downloadVideoMedia(
           break;
         } catch (err) {
           const errText = extractStderrMessage(err);
+          const lowerErr = errText.toLowerCase();
           const isTransientTikTok =
             platform === 'tiktok' &&
             !errText.includes('203009') &&
-            !errText.toLowerCase().includes('short drama') &&
+            !lowerErr.includes('short drama') &&
+            !lowerErr.includes('no video formats found') &&
             (errText.includes('Unexpected response') ||
               errText.includes('Unable to extract webpage video data'));
           if (attempt < 2 && isTransientTikTok) {
@@ -606,8 +632,8 @@ export async function downloadVideoMedia(
             platform === 'generic' &&
             !useImpersonate &&
             (errText.includes('403') ||
-              errText.toLowerCase().includes('cloudflare') ||
-              errText.toLowerCase().includes('impersonate'));
+              lowerErr.includes('cloudflare') ||
+              lowerErr.includes('impersonate'));
           if (
             attempt === 0 &&
             isGenericTlsChallenge &&
@@ -615,6 +641,24 @@ export async function downloadVideoMedia(
           ) {
             useImpersonate = true;
             continue;
+          }
+          if (platform === 'tiktok') {
+            if (!resolvedSeries) {
+              resolvedSeries = await resolveTikTokSeriesForUrl(url).catch(() => null);
+            }
+            if (resolvedSeries?.restrictedDramaStatusCode === 203009) {
+              throw classifyYtDlpError(
+                'Video not available, status code 203009',
+                platform,
+                cookiesInUse,
+                { isTikTokDrama: true }
+              );
+            }
+            const isTikTokDrama =
+              resolvedSeries?.series?.kind === 'tiktok_drama';
+            throw classifyYtDlpError(errText, platform, cookiesInUse, {
+              isTikTokDrama,
+            });
           }
           throw classifyYtDlpError(errText, platform, cookiesInUse);
         }

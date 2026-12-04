@@ -508,6 +508,7 @@ async function createApp() {
       const audioOnly = params.format === 'mp3';
       const usedNames = new Set<string>();
       const failedNotes: string[] = [];
+      let firstProtectedMessage: string | null = null;
 
       let archive: ZipArchive | null = null;
       let totalZipBytes = 0;
@@ -562,6 +563,13 @@ async function createApp() {
           totalZipBytes += result.sizeBytes;
           addedCount += 1;
         } catch (epErr) {
+          if (
+            !firstProtectedMessage &&
+            epErr instanceof DownloadFailure &&
+            epErr.code === 'protected'
+          ) {
+            firstProtectedMessage = epErr.userMessage;
+          }
           const reason =
             epErr instanceof Error ? epErr.message : 'Erreur inconnue';
           failedNotes.push(
@@ -574,7 +582,9 @@ async function createApp() {
         if (!res.headersSent) {
           const detail = failedNotes[0] ? ` (${failedNotes[0]})` : '';
           res.status(422).json({
-            error: `Aucun épisode sélectionné n’a pu être téléchargé${detail}.`,
+            error:
+              firstProtectedMessage ||
+              `Aucun épisode sélectionné n’a pu être téléchargé${detail}.`,
           });
         }
         return;
@@ -740,13 +750,19 @@ async function createApp() {
         });
 
         const baseCaption = formatVideoTelegramCaption(video);
-        const seriesCaption = video.series
-          ? `📚 Série détectée : « ${video.series.title} » (${video.series.totalEpisodes} épisodes)\n\n${baseCaption}`
-          : baseCaption;
+        const captionParts = [
+          video.series
+            ? `📚 Série détectée : « ${video.series.title} » (${video.series.totalEpisodes} épisodes)`
+            : null,
+          video.streamUnavailableReason
+            ? `⚠️ ${video.streamUnavailableReason}`
+            : null,
+          baseCaption,
+        ].filter(Boolean);
 
         res.json({
           kind: 'video',
-          replyText: seriesCaption,
+          replyText: captionParts.join('\n\n'),
           video,
         });
         return;

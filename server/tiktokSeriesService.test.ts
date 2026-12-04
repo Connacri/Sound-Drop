@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   buildTikTokSeriesFromItems,
   extractTikTokSeriesHintsFromHtml,
+  itemHasPlayableWebVideo,
 } from './tiktokSeriesService.ts';
 
 test('extractTikTokSeriesHintsFromHtml detects playlistId from a single TikTok video page', () => {
@@ -129,4 +130,41 @@ test('buildTikTokSeriesFromItems deduplicates episodes, marks current episode, a
   );
   assert.equal(series.episodes[1].isCurrentEpisode, true);
   assert.equal(series.episodes[1].thumbnailUrl, null);
+});
+
+test('itemHasPlayableWebVideo and buildTikTokSeriesFromItems detect web-restricted Short Dramas', () => {
+  assert.equal(
+    itemHasPlayableWebVideo({ video: { playAddr: '' } }),
+    false
+  );
+  assert.equal(
+    itemHasPlayableWebVideo({
+      video: { playAddr: 'https://v16-webapp-prime.tiktok.com/video/tos/123/' },
+    }),
+    true
+  );
+
+  const dramaSeries = buildTikTokSeriesFromItems({
+    id: '7714601124757787669',
+    title: 'Short Drama Test',
+    creator: 'stardustdrama_eg',
+    creatorHandle: 'stardustdrama_eg',
+    seriesUrl: 'https://www.tiktok.com/shortdrama/episode/7714601124757787669/1',
+    coverUrl: null,
+    kind: 'tiktok_drama',
+    currentVideoId: '7714862013637217542',
+    totalEpisodesHint: 41,
+    items: [
+      {
+        id: '7714862013637217542',
+        author: { uniqueId: 'stardustdrama_eg' },
+        video: { duration: 138, playAddr: '' },
+        dramaInfo: { DramaVideoData: { EpisodeNumber: 1, IsPreview: true } },
+      },
+    ],
+  });
+
+  assert.equal(dramaSeries.webStreamRestricted, true);
+  assert.equal(dramaSeries.totalEpisodes, 41);
+  assert.equal(dramaSeries.episodes[0].isPreviewOnly, true);
 });

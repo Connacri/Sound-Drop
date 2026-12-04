@@ -702,118 +702,161 @@ export function ExtractorWorkspace({
                 </div>
               </div>
 
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-[#63605A]">
-                    Choisissez le format de téléchargement :
-                  </span>
+              {resolvedVideo.streamUnavailableReason ? (
+                <div className="space-y-4">
                   <div
-                    role="group"
-                    aria-label="Format de sortie vidéo"
-                    className="inline-flex rounded-lg border border-[#D8D5CE] bg-[#F2F0EC] p-1"
+                    role="status"
+                    className="flex items-start gap-2.5 rounded-lg border border-[#FCD34D] bg-[#FFFBEB] p-3.5 text-xs leading-relaxed text-[#92400E]"
                   >
+                    <AlertCircle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]"
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-1">
+                      <p className="font-semibold">
+                        Flux vidéo restreint sur TikTok Web
+                      </p>
+                      <p>{resolvedVideo.streamUnavailableReason}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <a
+                      href={resolvedVideo.permalinkUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#2E2E2B]"
+                    >
+                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                      <span>Ouvrir l’épisode sur TikTok</span>
+                    </a>
+
                     <button
                       type="button"
-                      onClick={() => setVideoFormat('mp4')}
-                      aria-pressed={videoFormat === 'mp4'}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        videoFormat === 'mp4'
-                          ? 'bg-white text-[#161615] shadow-xs'
-                          : 'text-[#63605A] hover:text-[#161615]'
-                      }`}
+                      onClick={() => onOpenInSimulator(resolvedVideo.permalinkUrl)}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
                     >
-                      <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Vidéo (MP4)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setVideoFormat('mp3')}
-                      aria-pressed={videoFormat === 'mp3'}
-                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        videoFormat === 'mp3'
-                          ? 'bg-white text-[#D43E00] shadow-xs'
-                          : 'text-[#63605A] hover:text-[#161615]'
-                      }`}
-                    >
-                      <Music className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Audio (MP3)</span>
+                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                      <span>Simuler dans Telegram</span>
                     </button>
                   </div>
                 </div>
+              ) : (
+                <>
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-[#63605A]">
+                        Choisissez le format de téléchargement :
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Format de sortie vidéo"
+                        className="inline-flex rounded-lg border border-[#D8D5CE] bg-[#F2F0EC] p-1"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setVideoFormat('mp4')}
+                          aria-pressed={videoFormat === 'mp4'}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            videoFormat === 'mp4'
+                              ? 'bg-white text-[#161615] shadow-xs'
+                              : 'text-[#63605A] hover:text-[#161615]'
+                          }`}
+                        >
+                          <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Vidéo (MP4)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVideoFormat('mp3')}
+                          aria-pressed={videoFormat === 'mp3'}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                            videoFormat === 'mp3'
+                              ? 'bg-white text-[#D43E00] shadow-xs'
+                              : 'text-[#63605A] hover:text-[#161615]'
+                          }`}
+                        >
+                          <Music className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Audio (MP3)</span>
+                        </button>
+                      </div>
+                    </div>
 
-                {videoFormat === 'mp4' ? (
-                  <video
-                    controls
-                    preload="none"
-                    playsInline
-                    poster={resolvedVideo.thumbnailUrl ?? undefined}
-                    src={videoStreamHref}
-                    className="max-h-[340px] w-full rounded-lg bg-[#161615]"
-                    aria-label={`Lire la vidéo ${resolvedVideo.title}`}
-                  />
-                ) : (
-                  <div className="rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-3">
-                    <p className="mb-2 text-xs font-medium text-[#161615]">
-                      Aperçu audio MP3 : {resolvedVideo.title}
-                    </p>
-                    <audio
-                      controls
-                      preload="none"
-                      src={videoAudioStreamHref}
-                      className="h-10 w-full"
-                      aria-label={`Écouter l’audio MP3 de ${resolvedVideo.title}`}
-                    />
+                    {videoFormat === 'mp4' ? (
+                      <video
+                        controls
+                        preload="none"
+                        playsInline
+                        poster={resolvedVideo.thumbnailUrl ?? undefined}
+                        src={videoStreamHref}
+                        className="max-h-[340px] w-full rounded-lg bg-[#161615]"
+                        aria-label={`Lire la vidéo ${resolvedVideo.title}`}
+                      />
+                    ) : (
+                      <div className="rounded-lg border border-[#E6E4DF] bg-[#FAF9F6] p-3">
+                        <p className="mb-2 text-xs font-medium text-[#161615]">
+                          Aperçu audio MP3 : {resolvedVideo.title}
+                        </p>
+                        <audio
+                          controls
+                          preload="none"
+                          src={videoAudioStreamHref}
+                          className="h-10 w-full"
+                          aria-label={`Écouter l’audio MP3 de ${resolvedVideo.title}`}
+                        />
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href={videoFormat === 'mp4' ? videoDownloadHref : videoAudioHref}
-                  download
-                  onClick={handleDownloadClick}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#2E2E2B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#161615]"
-                >
-                  {isDownloading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Download className="h-4 w-4" aria-hidden="true" />
-                  )}
-                  <span>
-                    {videoFormat === 'mp4'
-                      ? 'Télécharger en MP4'
-                      : 'Télécharger en MP3'}
-                  </span>
-                </a>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <a
+                      href={videoFormat === 'mp4' ? videoDownloadHref : videoAudioHref}
+                      download
+                      onClick={handleDownloadClick}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#2E2E2B] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#161615]"
+                    >
+                      {isDownloading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        {videoFormat === 'mp4'
+                          ? 'Télécharger en MP4'
+                          : 'Télécharger en MP3'}
+                      </span>
+                    </a>
 
-                <a
-                  href={videoFormat === 'mp4' ? videoAudioHref : videoDownloadHref}
-                  download
-                  onClick={handleDownloadClick}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#F2F0EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
-                >
-                  {videoFormat === 'mp4' ? (
-                    <>
-                      <Music className="h-4 w-4" aria-hidden="true" />
-                      <span>Ou télécharger en MP3</span>
-                    </>
-                  ) : (
-                    <>
-                      <Film className="h-4 w-4" aria-hidden="true" />
-                      <span>Ou télécharger en MP4</span>
-                    </>
-                  )}
-                </a>
+                    <a
+                      href={videoFormat === 'mp4' ? videoAudioHref : videoDownloadHref}
+                      download
+                      onClick={handleDownloadClick}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-[#FAF9F6] px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#F2F0EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                    >
+                      {videoFormat === 'mp4' ? (
+                        <>
+                          <Music className="h-4 w-4" aria-hidden="true" />
+                          <span>Ou télécharger en MP3</span>
+                        </>
+                      ) : (
+                        <>
+                          <Film className="h-4 w-4" aria-hidden="true" />
+                          <span>Ou télécharger en MP4</span>
+                        </>
+                      )}
+                    </a>
 
-                <button
-                  type="button"
-                  onClick={() => onOpenInSimulator(resolvedVideo.permalinkUrl)}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
-                >
-                  <MessageSquare className="h-4 w-4" aria-hidden="true" />
-                  <span>Simuler dans Telegram</span>
-                </button>
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenInSimulator(resolvedVideo.permalinkUrl)}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2.5 text-sm font-medium text-[#161615] whitespace-nowrap shrink-0 transition-colors duration-150 hover:bg-[#FAF9F6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D43E00]"
+                    >
+                      <MessageSquare className="h-4 w-4" aria-hidden="true" />
+                      <span>Simuler dans Telegram</span>
+                    </button>
+                  </div>
+                </>
+              )}
 
               {activeSeries && activeSeries.episodes.length > 0 && (
                 <div
@@ -850,54 +893,56 @@ export function ExtractorWorkspace({
                     </a>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <a
-                      href={fullSeriesZipHref}
-                      download
-                      onClick={handleDownloadClick}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#2E2E2B]"
-                    >
-                      <FolderArchive className="h-4 w-4" aria-hidden="true" />
-                      <span>
-                        Télécharger toute la série ({totalSeriesEpisodes} ·{' '}
-                        {videoFormat.toUpperCase()})
-                      </span>
-                    </a>
-
-                    {totalSeriesEpisodes > PLAYLIST_BATCH_SIZE && (
+                  {!activeSeries.webStreamRestricted && (
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <a
-                        href={currentSeriesBatchZipHref}
+                        href={fullSeriesZipHref}
                         download
                         onClick={handleDownloadClick}
-                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2 text-xs font-semibold text-[#161615] whitespace-nowrap shrink-0 hover:bg-[#F2F0EC]"
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#161615] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#2E2E2B]"
                       >
                         <FolderArchive className="h-4 w-4" aria-hidden="true" />
                         <span>
-                          Lot {seriesBatchStart + 1}–{seriesBatchEnd} en ZIP (
+                          Télécharger toute la série ({totalSeriesEpisodes} ·{' '}
                           {videoFormat.toUpperCase()})
                         </span>
                       </a>
-                    )}
 
-                    <button
-                      type="button"
-                      disabled={
-                        selectedSeriesIndices.length === 0 || isDownloadingSeriesZip
-                      }
-                      onClick={() => void handleDownloadSelectedSeriesZip()}
-                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#D43E00] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#B83600] disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {isDownloadingSeriesZip ? (
-                        <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Download className="h-4 w-4" aria-hidden="true" />
+                      {totalSeriesEpisodes > PLAYLIST_BATCH_SIZE && (
+                        <a
+                          href={currentSeriesBatchZipHref}
+                          download
+                          onClick={handleDownloadClick}
+                          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#D8D5CE] bg-white px-4 py-2 text-xs font-semibold text-[#161615] whitespace-nowrap shrink-0 hover:bg-[#F2F0EC]"
+                        >
+                          <FolderArchive className="h-4 w-4" aria-hidden="true" />
+                          <span>
+                            Lot {seriesBatchStart + 1}–{seriesBatchEnd} en ZIP (
+                            {videoFormat.toUpperCase()})
+                          </span>
+                        </a>
                       )}
-                      <span>
-                        Télécharger la sélection ({selectedSeriesIndices.length} ·{' '}
-                        {videoFormat.toUpperCase()})
-                      </span>
-                    </button>
-                  </div>
+
+                      <button
+                        type="button"
+                        disabled={
+                          selectedSeriesIndices.length === 0 || isDownloadingSeriesZip
+                        }
+                        onClick={() => void handleDownloadSelectedSeriesZip()}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#D43E00] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#B83600] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {isDownloadingSeriesZip ? (
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Download className="h-4 w-4" aria-hidden="true" />
+                        )}
+                        <span>
+                          Télécharger la sélection ({selectedSeriesIndices.length} ·{' '}
+                          {videoFormat.toUpperCase()})
+                        </span>
+                      </button>
+                    </div>
+                  )}
 
                   {seriesZipError && (
                     <div
@@ -910,24 +955,31 @@ export function ExtractorWorkspace({
                   )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E4DF] pt-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={handleSelectAllSeriesEpisodes}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#D8D5CE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#161615] hover:bg-[#F2F0EC]"
-                      >
-                        <CheckSquare className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
-                        <span>Tout sélectionner ({totalSeriesEpisodes})</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleClearSeriesEpisodes}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-[#D8D5CE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#63605A] hover:bg-[#F2F0EC]"
-                      >
-                        <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Tout désélectionner</span>
-                      </button>
-                    </div>
+                    {!activeSeries.webStreamRestricted ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleSelectAllSeriesEpisodes}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[#D8D5CE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#161615] hover:bg-[#F2F0EC]"
+                        >
+                          <CheckSquare className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+                          <span>Tout sélectionner ({totalSeriesEpisodes})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearSeriesEpisodes}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-[#D8D5CE] bg-white px-2.5 py-1.5 text-xs font-medium text-[#63605A] hover:bg-[#F2F0EC]"
+                        >
+                          <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Tout désélectionner</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-medium text-[#92400E]">
+                        Épisodes {seriesBatchStart + 1}–{seriesBatchEnd} sur{' '}
+                        {totalSeriesEpisodes}
+                      </span>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2">
                       {seriesBatchIndex > 0 && (
@@ -956,7 +1008,9 @@ export function ExtractorWorkspace({
 
                   <div className="max-h-[340px] divide-y divide-[#E6E4DF] overflow-y-auto rounded-lg border border-[#E6E4DF] bg-white">
                     {visibleSeriesEpisodes.map((ep) => {
-                      const isChecked = selectedSeriesIndices.includes(ep.index);
+                      const isChecked =
+                        !activeSeries.webStreamRestricted &&
+                        selectedSeriesIndices.includes(ep.index);
                       const epNum = ep.episodeNumber ?? ep.index;
                       return (
                         <div
@@ -966,12 +1020,14 @@ export function ExtractorWorkspace({
                           }`}
                         >
                           <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onChange={() => handleToggleSeriesEpisode(ep.index)}
-                              className="h-4 w-4 rounded border-[#D8D5CE] accent-[#D43E00]"
-                            />
+                            {!activeSeries.webStreamRestricted && (
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => handleToggleSeriesEpisode(ep.index)}
+                                className="h-4 w-4 rounded border-[#D8D5CE] accent-[#D43E00]"
+                              />
+                            )}
                             <span className="w-8 shrink-0 font-mono tabular-nums text-[#8A867E]">
                               #{String(epNum).padStart(2, '0')}
                             </span>
@@ -990,32 +1046,46 @@ export function ExtractorWorkspace({
                           </label>
 
                           <div className="flex shrink-0 items-center gap-1.5">
-                            <a
-                              href={buildApiUrl(
-                                `/api/video/download?url=${encodeURIComponent(
-                                  ep.permalinkUrl
-                                )}`,
-                                apiBaseUrl
-                              )}
-                              download
-                              onClick={handleDownloadClick}
-                              className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#EDF1F5] px-2.5 py-1 text-[11px] font-semibold text-[#0284C7] hover:bg-[#E0EBF5]"
-                            >
-                              MP4
-                            </a>
-                            <a
-                              href={buildApiUrl(
-                                `/api/video/download?url=${encodeURIComponent(
-                                  ep.permalinkUrl
-                                )}&audio=1`,
-                                apiBaseUrl
-                              )}
-                              download
-                              onClick={handleDownloadClick}
-                              className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-semibold text-[#D43E00] hover:bg-[#F2F0EC]"
-                            >
-                              MP3
-                            </a>
+                            {activeSeries.webStreamRestricted ? (
+                              <a
+                                href={ep.permalinkUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-medium text-[#63605A] hover:bg-[#F2F0EC] hover:text-[#161615]"
+                              >
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                <span>Ouvrir</span>
+                              </a>
+                            ) : (
+                              <>
+                                <a
+                                  href={buildApiUrl(
+                                    `/api/video/download?url=${encodeURIComponent(
+                                      ep.permalinkUrl
+                                    )}`,
+                                    apiBaseUrl
+                                  )}
+                                  download
+                                  onClick={handleDownloadClick}
+                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#EDF1F5] px-2.5 py-1 text-[11px] font-semibold text-[#0284C7] hover:bg-[#E0EBF5]"
+                                >
+                                  MP4
+                                </a>
+                                <a
+                                  href={buildApiUrl(
+                                    `/api/video/download?url=${encodeURIComponent(
+                                      ep.permalinkUrl
+                                    )}&audio=1`,
+                                    apiBaseUrl
+                                  )}
+                                  download
+                                  onClick={handleDownloadClick}
+                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md bg-[#FAF9F6] px-2.5 py-1 text-[11px] font-semibold text-[#D43E00] hover:bg-[#F2F0EC]"
+                                >
+                                  MP3
+                                </a>
+                              </>
+                            )}
                           </div>
                         </div>
                       );

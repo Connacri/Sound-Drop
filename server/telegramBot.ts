@@ -89,6 +89,7 @@ interface PendingSeriesSession {
   series: VideoSeriesInfo;
   currentVideoUrl: string;
   allowSingleCurrent: boolean;
+  streamUnavailableReason?: string;
   chatId: number;
   createdAt: number;
   selectedIndices: Set<number>;
@@ -130,7 +131,8 @@ function createSeriesSession(
   series: VideoSeriesInfo,
   currentVideoUrl: string,
   allowSingleCurrent: boolean,
-  chatId: number
+  chatId: number,
+  streamUnavailableReason?: string
 ): string {
   const now = Date.now();
   for (const [key, session] of pendingSeriesSessions.entries()) {
@@ -147,6 +149,7 @@ function createSeriesSession(
     series,
     currentVideoUrl,
     allowSingleCurrent,
+    streamUnavailableReason,
     chatId,
     createdAt: now,
     selectedIndices,
@@ -863,10 +866,14 @@ function registerHandlers(bot: Bot, token: string): void {
         lines.push(`Épisode actuel : #${currentEp.index} — ${currentEp.title.slice(0, 70)}`);
       }
     }
-    lines.push(
-      '',
-      'Téléchargez cet épisode, toute la série (par lots de 20) ou choisissez des épisodes précis :'
-    );
+    if (session.streamUnavailableReason) {
+      lines.push('', `⚠️ ${session.streamUnavailableReason}`);
+    } else {
+      lines.push(
+        '',
+        'Téléchargez cet épisode, toute la série (par lots de 20) ou choisissez des épisodes précis :'
+      );
+    }
 
     return { text: lines.join('\n'), reply_markup: keyboard };
   };
@@ -1532,7 +1539,8 @@ function registerHandlers(bot: Bot, token: string): void {
             video.series,
             video.permalinkUrl || canonical.url,
             allowSingleCurrent,
-            ctx.chat.id
+            ctx.chat.id,
+            video.streamUnavailableReason
           );
           const session = pendingSeriesSessions.get(seriesToken)!;
           const summary = buildSeriesSummaryContent(session, seriesToken);
@@ -1563,6 +1571,9 @@ function registerHandlers(bot: Bot, token: string): void {
           `Plateforme : ${getVideoPlatformLabel(video.platform, video.platformLabel)}${video.resolutionLabel ? ` · ${video.resolutionLabel}` : ''}`,
           ...(video.durationMs > 0
             ? [`Durée : ${formatDurationMs(video.durationMs)}`]
+            : []),
+          ...(video.streamUnavailableReason
+            ? ['', `⚠️ ${video.streamUnavailableReason}`]
             : []),
           '',
           'Choisissez le format de téléchargement :',

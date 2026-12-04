@@ -8,6 +8,8 @@ import {
   mapYtDlpErrorToFrench,
   MSG_PROTECTED,
   MSG_PROTECTED_COOKIES_FAILED,
+  MSG_SHORT_DRAMA_WEB_RESTRICTED,
+  MSG_SHORT_DRAMA_WEB_RESTRICTED_COOKIES_FAILED,
   parseYtDlpVideoJson,
 } from './videoMeta.ts';
 import {
@@ -111,6 +113,27 @@ test('classifyYtDlpError handles TikTok 203009 Short Drama cleanly with and with
   assert.equal(withCookies.code, 'protected');
   assert.equal(withCookies.userMessage, MSG_PROTECTED_COOKIES_FAILED);
   assert.equal(withCookies.message, MSG_PROTECTED_COOKIES_FAILED);
+
+  const emptyDramaFormats = classifyYtDlpError(
+    'ERROR: [TikTok] 7714862013637217542: No video formats found!',
+    'tiktok',
+    false,
+    { isTikTokDrama: true }
+  );
+  assert.equal(emptyDramaFormats.code, 'protected');
+  assert.equal(emptyDramaFormats.userMessage, MSG_SHORT_DRAMA_WEB_RESTRICTED);
+
+  const emptyDramaFormatsCookies = classifyYtDlpError(
+    'ERROR: [TikTok] 7714862013637217542: No video formats found!',
+    'tiktok',
+    true,
+    { isTikTokDrama: true }
+  );
+  assert.equal(emptyDramaFormatsCookies.code, 'protected');
+  assert.equal(
+    emptyDramaFormatsCookies.userMessage,
+    MSG_SHORT_DRAMA_WEB_RESTRICTED_COOKIES_FAILED
+  );
 });
 
 test('decodeCookiesBase64 validates base64 strictly and rejects malformed values', () => {
